@@ -508,3 +508,73 @@ st.markdown styling for headers h3 {
 .tab-content {
     padding: 1rem 0;
 }
+
+/* ########################################################## */
+/* Ollama setup card: shown on the LLM pages while the app cannot connect to Ollama */
+
+.st-key-ollama_setup_card {
+    background-color: var(--background-color);
+    border: 1px solid var(--accent-color);
+    border-left: 6px solid var(--secondary-color);
+    border-radius: 0.5rem;
+    padding: 1.25rem 1.5rem;
+    max-width: 640px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+}
+
+.ollama-setup-title {
+    color: var(--primary-color);
+    font-size: 1.3rem;
+    font-weight: 700;
+    margin-bottom: 0.4rem;
+}
+
+.ollama-setup-text {
+    color: var(--text-color);
+    margin-bottom: 1rem;
+}
+
+.ollama-setup-steps {
+    padding-bottom: 0.75rem;
+}
+
+.ollama-setup-footnote {
+    color: #6B7280;
+    font-size: 0.85rem;
+    padding: 0.25rem 0 0.75rem;
+}
+
+/* "Download Ollama" is the main action, "Check again" the secondary one */
+.st-key-ollama_setup_card .stLinkButton>a,
+.st-key-ollama_setup_card .stButton>button {
+    border: 1px solid var(--primary-color);
+    border-radius: 5px;
+    font-size: 1rem;
+    min-height: 2.5rem;
+    padding: 0.4rem 1rem;
+}
+
+.st-key-ollama_setup_card .stLinkButton>a {
+    background-color: var(--primary-color);
+    color: var(--background-color);
+    font-weight: 600;
+}
+
+.st-key-ollama_setup_card .stLinkButton>a:hover {
+    background-color: #4A6275;
+    border-color: #4A6275;
+    color: var(--background-color);
+}
+
+.st-key-ollama_setup_card .stButton>button {
+    background-color: transparent;
+    color: var(--primary-color);
+}
+
+/* No lift on hover: it would push the button out of line with its neighbour */
+.st-key-ollama_setup_card .stButton>button:hover {
+    background-color: var(--primary-color);
+    box-shadow: none;
+    color: var(--background-color);
+    transform: none;
+}

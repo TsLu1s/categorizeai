@@ -16,6 +16,7 @@ import requests
 
 DEFAULT_BASE_URL = "http://localhost:11434"
 HOST_ENV_VAR = "OLLAMA_HOST"
+DOWNLOAD_URL = "https://ollama.com/download"
 
 # Models that cannot chat (embedding models) or that failed to install.
 _EXCLUDED_NAME_KEYWORDS = ('failed', 'embed', 'bge')

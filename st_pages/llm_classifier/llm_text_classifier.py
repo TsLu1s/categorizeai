@@ -4,7 +4,7 @@ from typing import List
 from scheme.llm_classification import ERROR_PREDICTION, classify_documents
 from scheme.ollama_client import OllamaClient, OllamaError, OllamaUnavailableError
 from scheme.text_io import documents_from_uploads, validate_labels
-from scheme.ui import label_inputs, render_batch_results, show_load_report
+from scheme.ui import label_inputs, render_batch_results, show_load_report, show_ollama_setup_card
 
 RESULTS_KEY = "llm_results"
 
@@ -25,10 +25,7 @@ class LLMZeroShotClassifier:
             self.available_models = self.client.list_chat_models()
         except OllamaUnavailableError:
             self.available_models = []
-            st.warning(
-                f"Ollama is not reachable at {self.client.base_url}. Install and start Ollama to use "
-                "LLM classification (it cannot run on the hosted demo)."
-            )
+            show_ollama_setup_card(self.client)
             return
         except OllamaError as e:
             self.available_models = []

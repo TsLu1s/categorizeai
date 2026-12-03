@@ -97,6 +97,11 @@ def messages(at: AppTest) -> Dict[str, List[str]]:
     }
 
 
+def ollama_setup_card(at: AppTest) -> str:
+    """Text of the "Ollama connection required" card, or "" when the page does not show it."""
+    return "\n".join(block.value for block in at.markdown if "ollama-setup" in block.value)
+
+
 def assert_no_failures(at: AppTest) -> None:
     found = messages(at)
     assert not found["exception"], found["exception"]

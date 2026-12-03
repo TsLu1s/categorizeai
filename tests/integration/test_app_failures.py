@@ -358,7 +358,7 @@ def test_download_request_while_ollama_is_not_running():
     at = open_page(MANAGEMENT)
     widget(at.text_input, "llm_pull_model_name").set_value("llama3.2")
     button(at, "Download").click().run()
-    assert any("Ollama is not reachable at http://127.0.0.1:9" in text and "start Ollama first" in text
+    assert any("llama3.2 was not downloaded: no connection to Ollama" in text and "http://" not in text
                for text in errors(at))
     assert messages(at)["success"] == []
 

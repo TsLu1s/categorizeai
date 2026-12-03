@@ -1,4 +1,5 @@
 """Streamlit building blocks shared by several pages."""
+import html
 from typing import List, Optional, Sequence
 
 import pandas as pd
@@ -6,6 +7,7 @@ import streamlit as st
 
 from scheme.experiments import (ExperimentRef, ModelArtifactError, ModelBundle,
                                 load_model_bundle, model_fingerprint)
+from scheme.ollama_client import DOWNLOAD_URL, OllamaClient
 from scheme.plot_analysis import plot_predictions_by_file, probability_columns
 from scheme.text_io import LoadReport, clean_labels
 
@@ -41,6 +43,48 @@ def show_load_report(report: LoadReport) -> None:
     """Tell the user about files that were skipped while loading."""
     for message in report.messages():
         st.warning(message)
+
+
+def show_ollama_setup_card(client: OllamaClient) -> None:
+    """Card shown in place of the Ollama features while the app cannot connect to Ollama.
+
+    It says what Ollama is and how to get it running instead of reporting a
+    connection failure. "Check again" needs no handler: clicking any button
+    reruns the page, which retries the connection. The card is styled in
+    ``styles.css`` through the container key.
+    """
+    address = html.escape(client.base_url.split("://", 1)[-1])
+    with st.container(key="ollama_setup_card"):
+        st.markdown(
+            """
+            <div class="ollama-setup-title">Ollama connection required</div>
+            <div class="ollama-setup-text">
+                LLM features run on Ollama, a free app that runs language models on your own computer.
+                CategorizeAI could not connect to it.
+            </div>
+            <div class="ollama-setup-steps">
+                <div class="workflow-step"><div class="step-number">1</div><div>Install Ollama, if you have not yet</div></div>
+                <div class="workflow-step"><div class="step-number">2</div><div>Open the Ollama app</div></div>
+                <div class="workflow-step"><div class="step-number">3</div><div>Select <strong>Check again</strong></div></div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+        with st.container(horizontal=True):
+            st.link_button("Download Ollama", DOWNLOAD_URL)
+            checked_again = st.button("Check again", key="ollama_check_again")
+        # The card is only drawn while the connection fails, so a click that
+        # leads back here means the retry did not succeed either.
+        status = "Still no connection to Ollama at" if checked_again else "Looking for Ollama at"
+        st.markdown(
+            f"""
+            <div class="ollama-setup-footnote">
+                {status} <code>{address}</code>.
+                Using the online demo? LLM features need CategorizeAI installed on your own computer.
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
 
 
 def render_batch_results(results_df: pd.DataFrame, file_name: str, download_label: str = "Download Predictions",

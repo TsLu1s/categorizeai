@@ -1,10 +1,11 @@
 import streamlit as st
 
-from scheme.ollama_client import (OllamaClient, OllamaError, OllamaUnavailableError,
+from scheme.ollama_client import (DOWNLOAD_URL, OllamaClient, OllamaError, OllamaUnavailableError,
                                   PullProgress, is_valid_model_name)
 from scheme.ollama_models import (get_model_info,
                                   create_models_dataframe,
                                   display_models_library)
+from scheme.ui import show_ollama_setup_card
 
 def pull_model(model_name, client=None):
     """Download a model through the Ollama API, showing live progress."""
@@ -21,7 +22,7 @@ def pull_model(model_name, client=None):
             fraction = tracker.update(event)
             progress_bar.progress(fraction, text=f"🤖 Downloading {model_name}: {tracker.status} ({fraction:.0%})")
     except OllamaUnavailableError:
-        st.error(f"❌ Ollama is not reachable at {client.base_url}. Install and start Ollama first.")
+        st.error(f"❌ {model_name} was not downloaded: no connection to Ollama. Open the Ollama app and try again.")
         return False
     except OllamaError as e:
         st.error(f"❌ Error pulling {model_name}: {str(e)}")
@@ -41,7 +42,7 @@ def display_models():
 
     # Styled download button for Ollama installation
     st.markdown("#### Install Ollama API")
-    st.markdown(""" <a href="https://ollama.com/download" target="_blank" class="custom-download-button2">  Download Ollama </a>""", unsafe_allow_html=True)
+    st.markdown(f""" <a href="{DOWNLOAD_URL}" target="_blank" class="custom-download-button2">  Download Ollama </a>""", unsafe_allow_html=True)
 
     st.markdown("#### Install models from the Ollama Library")
 
@@ -87,7 +88,7 @@ def display_models():
         available_models = client.list_chat_models()
     except OllamaUnavailableError:
         available_models = None
-        st.warning(f"Ollama is not reachable at {client.base_url}. Install and start Ollama to manage models.")
+        show_ollama_setup_card(client)
     except OllamaError as e:
         available_models = None
         st.error(f"Error fetching models from Ollama: {str(e)}")
