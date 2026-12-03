@@ -1,5 +1,5 @@
 {
-  "distilbert_multilingual": {
+  "mdeberta_v3_base": {
     "path": "MoritzLaurer/mDeBERTa-v3-base-mnli-xnli",
     "source": "https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-mnli-xnli"
   },
@@ -16,12 +16,8 @@
     "source": "https://huggingface.co/MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli"
   },
   "roberta_large": {
-    "path": "roberta-large-mnli",
+    "path": "FacebookAI/roberta-large-mnli",
     "source": "https://huggingface.co/FacebookAI/roberta-large-mnli"
-  },
-  "vinai_bertweet": {
-    "path": "vinai/bertweet-large",
-    "source": "https://huggingface.co/vinai/bertweet-large"
   },
   "bart_large": {
     "path": "facebook/bart-large-mnli",

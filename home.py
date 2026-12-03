@@ -1,15 +1,11 @@
 import streamlit as st
-import plotly.express as px
-import plotly.graph_objects as go
-import pandas as pd
-import numpy as np
 
 def display_classification_approaches():
     """Displays the three classification approaches with cards"""
-    
+
     # Create three columns for the cards
     col1, col2, col3 = st.columns(3)
-    
+
     with col1:
         st.markdown("""
         <div class="approach-card supervised-card">
@@ -40,7 +36,7 @@ def display_classification_approaches():
             </div>
         </div>
         """, unsafe_allow_html=True)
-    
+
     with col2:
         st.markdown("""
         <div class="approach-card zeroshot-card">
@@ -71,7 +67,7 @@ def display_classification_approaches():
             </div>
         </div>
         """, unsafe_allow_html=True)
-    
+
     with col3:
         st.markdown("""
         <div class="approach-card llm-card">
@@ -105,23 +101,23 @@ def display_classification_approaches():
 
 def display_homepage():
     """Run the NLP Classification home page interface."""
-    
+
     # === Main Header ===
     st.markdown('<h1 class="main-header">CategorizeAI - Home</h1>', unsafe_allow_html=True)
     st.markdown('---')
-    # Create three tabs
+    # Create two tabs
     tab1, tab2 = st.tabs(["🏠 Overview", "📚 Documentation"])
 
     # Tab 1: Overview
     with tab1:
-        
+
         # Display the classification approaches
         display_classification_approaches()
-           
+
         # Use case examples
         st.markdown('---')
         st.markdown("### Use Cases Examples")
-        
+
         use_cases = [
                 {
                     "title": "Sentiment Analysis",
@@ -146,7 +142,7 @@ def display_homepage():
             ]
         # Display use cases in two columns
         col1, col2 = st.columns(2)
-        
+
         for i, case in enumerate(use_cases):
             with col1 if i % 2 == 0 else col2:
                 st.markdown(f"""
@@ -157,18 +153,19 @@ def display_homepage():
                 </div>
                 """, unsafe_allow_html=True)
 
-    # Tab 3: Documentation
+    # Tab 2: Documentation
     with tab2:
         # References section
         st.markdown("### 📚 References & Documentation")
-        
+
         st.markdown("""
         **General Resources:**
         - [Streamlit Documentation](https://docs.streamlit.io/)
         - [Catboost Documentation](https://catboost.ai/docs/en/)
+        - [Scikit-learn Text Feature Extraction](https://scikit-learn.org/stable/modules/feature_extraction.html#text-feature-extraction)
         - [Hugging Face Transformers](https://huggingface.co/docs/transformers/index)
         - [Hugging Face Zero-Shot Classifiers](https://huggingface.co/models?pipeline_tag=zero-shot-classification&sort=trending)
-        
+
         **Ollama Resources:**
         - [Ollama Model Library](https://ollama.com/library)
         - [Ollama GitHub Repository](https://github.com/ollama/ollama)

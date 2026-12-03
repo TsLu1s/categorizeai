@@ -19,17 +19,17 @@ A versatile NLP text classification application that seamlessly integrates super
 
 * [Hugging Face](https://huggingface.co/)
 * [Ollama](https://ollama.com/)
-* [Langchain](https://langchain.com/)
-* [Streamlit](https://streamlit.io/)  
+* [Streamlit](https://streamlit.io/)
+* [scikit-learn](https://scikit-learn.org/) and [CatBoost](https://catboost.ai/)
 
 ## 📋 Prerequisites
 
-- Python 3.10 or higher
+- Python 3.10, 3.11 or 3.12
 - Poetry (Python package manager)
 - For LLM Classification: Ollama API (latest version)
 - 8GB+ RAM (16GB+ recommended for LLM classification)
 
-**Important Note:** Demo Version is not able to run Ollama API, run the app locally for full feature usability.
+**Important Note:** Demo Version is not able to run Ollama API, run the app locally for full feature usability. The hosted demo also keeps experiments on a temporary disk that every visitor shares, so do not upload confidential documents there; a local installation stores everything on your own machine.
 
 ## ⚙️ Installation
 
@@ -103,6 +103,13 @@ Visit Ollama and follow the installation instructions for your operating system.
 poetry run streamlit run navigation.py
 ```
 
+### Optional settings
+
+| Environment variable | Purpose | Default |
+|---|---|---|
+| `CATEGORIZEAI_EXPERIMENTS_DIR` | Folder where datasets and trained models are stored | `st_pages/experiments` inside the project |
+| `OLLAMA_HOST` | Address of the Ollama server (`host`, `host:port` or a full URL) | `http://localhost:11434` |
+
 ## 💻 Usage & Architecture
 
 ### 🏠 Home Page
@@ -118,14 +125,16 @@ Overview of all classification approaches, use cases, and documentation resource
 Train specialized models with your labeled data. Ideal for domain-specific classifications, efficiency requirements, and data with very consistent patterns.
 
 1. **Experiments Analysis**
-   * Upload and configure your experiements with specific context and labeled classes
+   * Upload and configure your experiments with specific context and labeled classes, either as text files (one group of `.txt` files per label) or as a single delimited dataset (comma, tab, semicolon or pipe separated) with a text column and a label column. Texts that contain the separator must be enclosed in double quotes; a row that does not match the header is reported with its line number instead of being loaded shifted
    * Generate comprehensive distributional and statistical analysis
    * Visualize lexical distributions, word frequency patterns, and semantic clustering
 
 2. **Model Training**
    * Select experiment datasets and configure train/test split parameters
-   * Process text data with automated preprocessing mechanisms
-   * Visualize performance metrics including classification reports and word feature importance
+   * Process text data with automated preprocessing mechanisms (multilingual stop words, accent-preserving tokenisation, duplicate removal before splitting)
+   * Choose the algorithm: Logistic Regression (default) or CatBoost, both on TF-IDF features
+   * Visualize performance metrics including classification reports, per-label metrics and word feature importance
+   * Every trained model is saved together with its metrics and training settings
 
 3. **Real-Time Prediction**
    * Select from trained models across different experiments
@@ -160,7 +169,23 @@ Leverage any of the Ollama LLMs for advanced classification tasks. Best suited f
    * Select from downloaded LLM to process multiple text files simultaneously
    * Create detailed context prompts with domain-specific instructions for classification purposes
    * Visualize prediction distributions and confidence levels across files
-   * Export structured results with probabilities for each category
+   * Export structured results with probabilities and the model's reasoning for each file
+
+## 🧪 Tests
+
+The test-suite covers the text preprocessing, the experiment store, both training algorithms, inference, zero-shot and LLM classification, the charts, and every page driven through Streamlit's test harness, including what each page shows when something fails (a deleted dataset, a full disk, no internet, an Ollama error). It needs no Ollama server and downloads no model: the Hugging Face pipeline and the Ollama API are replaced by local stand-ins.
+
+```bash
+poetry install --with dev
+poetry run pytest                 # about one minute
+poetry run pytest --cov           # with a coverage report
+```
+
+One additional test loads the real default zero-shot model (about 560 MB download on first use):
+
+```bash
+poetry run pytest --run-slow
+```
 
 ## Contributing
 

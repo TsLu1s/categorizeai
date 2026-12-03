@@ -9,21 +9,41 @@ repository = "https://github.com/TsLu1s/categorizeai"
 package-mode = false
 
 [tool.poetry.dependencies]
-python = "^3.10"
-pandas = ">=1.2.0"
+# TensorFlow 2.18 (pulled in by tf-keras) has no wheels for Python 3.13+
+python = ">=3.10,<3.13"
+numpy = ">=1.26"
+pandas = ">=2.2.2"
 matplotlib = ">=3.10.0"
 plotly = ">=6.0.0"
 wordcloud = ">=1.9.4"
-langchain = "0.3.10"
-langchain-community = "0.3.10"
+requests = ">=2.32"
+joblib = ">=1.4"
 transformers = "4.49.0"
 keras = "3.8.0"
 tf-keras = "2.18.0"
 scikit-learn = ">=1.5.2"
 catboost = ">=1.2.7"
-nltk = "3.9.1"
-streamlit = ">=1.39.0"
+nltk = ">=3.9.1,<4"
+streamlit = ">=1.52.0"
 streamlit-option-menu = ">=0.4.0"
+
+[tool.poetry.group.dev]
+optional = true
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0"
+pytest-cov = ">=5.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "integration: exercises several modules together (trains real models, drives real pages)",
+    "slow: downloads a real Hugging Face model; run with --run-slow",
+]
+
+[tool.coverage.run]
+source = ["scheme", "st_pages", "home", "navigation"]
 
 [build-system]
 requires = ["poetry-core"]

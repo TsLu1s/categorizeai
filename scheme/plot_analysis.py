@@ -1,46 +1,35 @@
+import io
+from collections import Counter
+from typing import Any, Dict, Iterable, List, Optional, Sequence
+
 import numpy as np
 import pandas as pd
-import streamlit as st
-import matplotlib.pyplot as plt
 import plotly.graph_objects as go
-from collections import Counter
+from matplotlib.figure import Figure
+from sklearn.metrics import auc, average_precision_score, precision_recall_curve, roc_curve
 from wordcloud import WordCloud
-from sklearn.metrics import (
-    confusion_matrix, roc_curve, auc,
-    precision_recall_curve, average_precision_score
-)
-from sklearn.metrics import classification_report
 
-
-from typing import Optional, List, Dict, Any
+from scheme.theme import COLORS, FONT_FAMILY, hex_to_rgba, label_color_map, series_color, series_pattern
 
 ##########################################################################################
 ############################## Data Analysis Section
 
 class DataAnalyzer:
     def __init__(self):
-        self.colors = {
-            'primary': '#374B5D',    # Muted Navy
-            'secondary': '#935F4C',   # Tan
-            'background': '#FFFAE5',  # Ivory
-            'text': '#1B1821',       # Black
-            'accent': '#E0D7C7',      # Khaki
-            'highlight': '#F1E2AD',   # Yellow
-            'icon': '#56382D'        # Dark Brown
-        }
-        
+        self.colors = dict(COLORS)
+
         self.layout_config = {
             'width': 800,
             'height': 600,
             'paper_bgcolor': self.colors['background'],
             'plot_bgcolor': self.colors['background'],
             'margin': dict(l=80, r=80, t=40, b=80),
-            'font_family': 'Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue'
+            'font_family': FONT_FAMILY
         }
 
-    def _create_base_layout(self, title: str = "", subtitle: str = None) -> Dict[str, Any]:
+    def _create_base_layout(self) -> Dict[str, Any]:
         """Create a standardized base layout for plots without titles."""
-        layout = {
+        return {
             **self.layout_config,
             'shapes': [{
                 'type': 'rect',
@@ -53,7 +42,6 @@ class DataAnalyzer:
                 'line': dict(color=self.colors['secondary'], width=2)
             }]
         }
-        return layout
 
     def _create_axis_layout(self, title: str) -> Dict[str, Any]:
         """Create standardized axis layout."""
@@ -77,126 +65,116 @@ class DataAnalyzer:
             'zerolinewidth': 2
         }
 
-    def plot_label_distribution(self, df: pd.DataFrame, target_col: str, 
-                              color_map: Dict[str, str], title: str) -> go.Figure:
-        """Create pie chart showing label distribution."""
+    def _legend_layout(self) -> Dict[str, Any]:
+        return {
+            'bgcolor': self.colors['background'],
+            'bordercolor': self.colors['secondary'],
+            'borderwidth': 1,
+            'font': dict(color=self.colors['text'], family=self.layout_config['font_family'])
+        }
+
+    def _color_for(self, label: Any, color_map: Optional[Dict[str, str]]) -> str:
+        return (color_map or {}).get(str(label), series_color(0))
+
+    def plot_label_distribution(self, df: pd.DataFrame, target_col: str,
+                                color_map: Optional[Dict[str, str]] = None) -> go.Figure:
+        """Create donut chart showing label distribution (each label keeps its colour)."""
         label_counts = df[target_col].value_counts()
-        
+        color_map = color_map or label_color_map(sorted(label_counts.index.astype(str)))
+
         fig = go.Figure(data=[go.Pie(
-            labels=label_counts.index,
+            labels=[str(label) for label in label_counts.index],
             values=label_counts.values,
             hole=0.4,
+            sort=False,
             marker=dict(
-                colors=[
-                    self.colors['primary'],
-                    self.colors['secondary'],
-                    self.colors['icon'],
-                    '#F1E2AD', '#4A6A8A', '#BC7967', '#D4C5B9', '#2C3E50', '#8B4B45' # Additional colors
-                ],
+                colors=[self._color_for(label, color_map) for label in label_counts.index],
                 line=dict(color=self.colors['background'], width=2)
             ),
             textinfo='label+percent',
-            textfont=dict(
-                size=14, 
-                family=self.layout_config['font_family'],
-                color=self.colors['text']
-            ),
+            textfont=dict(size=14, family=self.layout_config['font_family']),
             hovertemplate="<b>%{label}</b><br>" +
                          "Count: %{value}<br>" +
                          "Percentage: %{percent}<extra></extra>"
         )])
-        
+
         fig.update_layout(self._create_base_layout())
+        fig.update_layout(legend=self._legend_layout())
         return fig
 
-    def plot_text_length_distribution(self, df: pd.DataFrame, input_col: str, 
-                                    target_col: str, color_map: Dict[str, str], 
-                                    title: str) -> go.Figure:
-        """Create histogram of text lengths by label."""
-        df = df.copy()
-        df['text_length'] = df[input_col].str.len()
-        
-        fig = go.Figure()
-        
-        colors = [
-            self.colors['primary'],
-            self.colors['secondary'],
-            self.colors['icon'],
-            self.colors['highlight'],
+    def plot_text_length_distribution(self, df: pd.DataFrame, input_col: str, target_col: str,
+                                      color_map: Optional[Dict[str, str]] = None) -> go.Figure:
+        """Create histogram of text lengths (in characters) by label.
 
-        ]
-        
-        unique_labels = sorted(df[target_col].unique())
-        label_colors = {
-            label: colors[i % len(colors)]
-            for i, label in enumerate(unique_labels)
-        }
-        
+        All labels share the same bins. When some documents are far longer than
+        the rest, lengths above the 95th percentile are grouped into the last
+        bin; otherwise those outliers would squeeze every bar against the axis.
+        """
+        lengths = df[input_col].fillna('').astype(str).str.len()
+        unique_labels = sorted(df[target_col].astype(str).unique())
+        color_map = color_map or label_color_map(unique_labels)
+
+        axis_title = 'Text Length (characters)'
+        longest = int(lengths.max()) if len(lengths) else 0
+        cap = int(lengths.quantile(0.95)) if len(lengths) else 0
+        if cap > 0 and longest > 2 * cap:
+            lengths = lengths.clip(upper=cap)
+            axis_title = f'Text Length (characters; the longest 5% are shown at {cap:,})'
+            longest = cap
+        bin_size = max(1, -(-(longest + 1) // 40))  # about 40 bins, never narrower than one character
+
+        fig = go.Figure()
         for label in unique_labels:
-            mask = df[target_col] == label
+            mask = (df[target_col].astype(str) == label).to_numpy()
             fig.add_trace(go.Histogram(
-                x=df[mask]['text_length'],
+                x=lengths[mask],
                 name=label,
+                xbins=dict(start=0, end=longest + bin_size, size=bin_size),
                 marker=dict(
-                    color=label_colors[label],
+                    color=self._color_for(label, color_map),
                     line=dict(color=self.colors['background'], width=1)
                 ),
                 opacity=0.7,
-                hovertemplate="Length: %{x}<br>Count: %{y}<extra></extra>"
+                hovertemplate=f"<b>{label}</b><br>Length: %{{x}}<br>Count: %{{y}}<extra></extra>"
             ))
-        
+
         layout = self._create_base_layout()
         layout.update({
-            'xaxis': self._create_axis_layout('Text Length'),
+            'xaxis': self._create_axis_layout(axis_title),
             'yaxis': self._create_axis_layout('Count'),
             'barmode': 'overlay',
-            'legend': {
-                'bgcolor': self.colors['background'],
-                'bordercolor': self.colors['secondary'],
-                'borderwidth': 1,
-                'font': dict(
-                    color=self.colors['text'],
-                    family=self.layout_config['font_family']
-                )
-            }
+            'legend': self._legend_layout()
         })
-        
+
         fig.update_layout(layout)
         return fig
 
-    def plot_common_words(self, df: pd.DataFrame, label: str, input_col: str,
-                         target_col: str, color_map: Dict[str, str],
-                         n: int = 20) -> Optional[go.Figure]:
-        """Create bar chart of most common words with consistent coloring."""
-        if df[df[target_col] == label].empty:
+    def plot_common_words(self, df: pd.DataFrame, label: str, input_col: str, target_col: str,
+                          color_map: Optional[Dict[str, str]] = None, n: int = 20,
+                          exclude: Iterable[str] = ()) -> Optional[go.Figure]:
+        """Create bar chart of most common words, in the colour of the label.
+
+        Words listed in ``exclude`` are left out. The pages pass the negations
+        there: they are kept in the text because they matter to a classifier,
+        but "not" at the top of every label's chart says nothing about the label.
+        """
+        subset = df[df[target_col].astype(str) == str(label)]
+        text = " ".join(str(text) for text in subset[input_col])
+        excluded = frozenset(exclude)
+        word_freq = Counter(word for word in text.split() if word not in excluded).most_common(n)
+        if not word_freq:
             return None
-            
-        text = " ".join(str(text) for text in df[df[target_col] == label][input_col])
-        word_freq = Counter(text.split()).most_common(n)
-        
-        unique_labels = sorted(df[target_col].unique())
-        colors = [
-            self.colors['primary'],
-            self.colors['secondary'],
-            self.colors['icon'],
-            self.colors['highlight']
-        ]
-        
-        label_colors = {
-            label: colors[i % len(colors)]
-            for i, label in enumerate(unique_labels)
-        }
-        
+
         fig = go.Figure(data=[go.Bar(
             x=[word for word, _ in word_freq],
             y=[count for _, count in word_freq],
             marker=dict(
-                color=label_colors.get(label, self.colors['primary']),
+                color=self._color_for(label, color_map),
                 line=dict(color=self.colors['background'], width=1)
             ),
             hovertemplate="<b>%{x}</b><br>Count: %{y}<extra></extra>"
         )])
-        
+
         layout = self._create_base_layout()
         layout.update({
             'xaxis': {
@@ -206,58 +184,67 @@ class DataAnalyzer:
             'yaxis': self._create_axis_layout('Count'),
             'showlegend': False
         })
-        
+
         fig.update_layout(layout)
         return fig
 
-    def generate_wordcloud(self, df: pd.DataFrame, label: str, input_col: str, 
-                          target_col: str) -> Optional[plt.Figure]:
-        """Generate wordcloud visualization."""
-        if df[df[target_col] == label].empty:
+    def generate_wordcloud(self, df: pd.DataFrame, label: str, input_col: str,
+                           target_col: str) -> Optional[Figure]:
+        """Generate wordcloud visualization (``None`` when the label has no words)."""
+        subset = df[df[target_col].astype(str) == str(label)]
+        text = " ".join(str(text) for text in subset[input_col])
+        if not text.strip():
             return None
-            
-        text = " ".join(str(text) for text in df[df[target_col] == label][input_col])
-        
-        # Match dimensions with common words plot
-        wordcloud = WordCloud(
-            max_font_size=60,
-            max_words=100,
-            background_color=self.colors['background'],
-            width=800,
-            height=482,  # Match height with common words plot
-            colormap='RdYlBu',
-            margin=5
-        ).generate(text)
-        
-        # Create figure with matched dimensions
-        fig, ax = plt.subplots(figsize=(8, 6))  # Match figsize with plotly dimensions
-        plt.subplots_adjust(left=0.1, right=0.9, top=0.9, bottom=0.1)  # Adjust margins
-        
+
+        try:
+            # Match dimensions with common words plot
+            wordcloud = WordCloud(
+                max_font_size=60,
+                max_words=100,
+                background_color=self.colors['background'],
+                width=800,
+                height=482,  # Match height with common words plot
+                colormap='RdYlBu',
+                margin=5,
+                random_state=42
+            ).generate(text)
+        except ValueError:
+            return None  # nothing left to draw after WordCloud's own filtering
+
+        # A standalone Figure is used instead of pyplot: pyplot keeps a global
+        # reference to every figure, which leaks memory in a long-running app.
+        fig = Figure(figsize=(8, 6))
+        fig.subplots_adjust(left=0.1, right=0.9, top=0.9, bottom=0.1)
+        ax = fig.add_subplot(111)
         ax.imshow(wordcloud, interpolation="bilinear")
         ax.axis("off")
-        
         fig.patch.set_facecolor(self.colors['background'])
-        
+
         return fig
+
+    def wordcloud_png(self, df: pd.DataFrame, label: str, input_col: str, target_col: str) -> Optional[bytes]:
+        """The word cloud of a label as PNG bytes (``None`` when the label has no words).
+
+        Laying out a word cloud takes about a second for a large label, so the
+        pages keep this image in a cache instead of redrawing it on every rerun.
+        """
+        fig = self.generate_wordcloud(df, label, input_col, target_col)
+        if fig is None:
+            return None
+        buffer = io.BytesIO()
+        fig.savefig(buffer, format='png', dpi=200, bbox_inches='tight')
+        return buffer.getvalue()
 
 
 ##########################################################################################
 ############################## Model Training Section
 class ModelVisualization:
     """A class for creating standardized model visualization plots."""
-    
+
     def __init__(self):
         # Color scheme
-        self.colors = {
-            'primary': '#374B5D',    # Navy
-            'secondary': '#935F4C',   # Tan
-            'background': '#FFFAE5',  # Ivory
-            'text': '#1B1821',       # Black
-            'accent': '#E0D7C7',     # Khaki
-            'highlight': '#F1E2AD',   # Yellow
-            'icon': '#56382D'        # Dark brown
-        }
-        
+        self.colors = dict(COLORS)
+
         # Standard layout settings
         self.layout_config = {
             'width': 800,
@@ -268,12 +255,12 @@ class ModelVisualization:
             'font_family': 'arial'
         }
 
-    def _create_base_layout(self, title: str, subtitle: str = None) -> Dict[str, Any]:
+    def _create_base_layout(self, title: str, subtitle: Optional[str] = None) -> Dict[str, Any]:
         """Create a standardized base layout for all plots."""
         layout = {
             'title': {
                 'text': f'<b>{title}</b>' + (f'<br><sup>{subtitle}</sup>' if subtitle else ''),
-                'font': {'color': self.colors['text'], 'size': 28,'family': 'Arial, Helvetica, sans-serif' },
+                'font': {'color': self.colors['text'], 'size': 28, 'family': 'Arial, Helvetica, sans-serif'},
                 'x': 0.5,
                 'y': 0.95,
                 'xanchor': 'center',
@@ -281,7 +268,7 @@ class ModelVisualization:
             },
             **self.layout_config
         }
-        
+
         # Add standard border
         layout['shapes'] = [{
             'type': 'rect',
@@ -290,7 +277,7 @@ class ModelVisualization:
             'x0': 0, 'y0': 0, 'x1': 1, 'y1': 1,
             'line': dict(color=self.colors['secondary'], width=2)
         }]
-        
+
         return layout
 
     def _create_axis_layout(self, title: str) -> Dict[str, Any]:
@@ -307,43 +294,49 @@ class ModelVisualization:
             'zerolinewidth': 2
         }
 
-    def plot_classification_report(self, y_true: np.ndarray, y_pred: np.ndarray) -> go.Figure:
-        """Create enhanced visualization of classification metrics."""
-        report = classification_report(y_true, y_pred, digits=4, output_dict=True)
-        metrics = report['weighted avg']
-        
-        # Prepare data
-        metric_data = {
-            'names': ['Precision', 'Recall', 'F1-Score', 'Accuracy'],
-            'values': [
-                metrics['precision'],
-                metrics['recall'],
-                metrics['f1-score'],
-                report['accuracy']
-            ]
+    def _create_legend_layout(self) -> Dict[str, Any]:
+        """Create standardized legend layout."""
+        return {
+            'font': dict(color=self.colors['text'], size=14, family=self.layout_config['font_family']),
+            'bgcolor': hex_to_rgba(self.colors['background'], 0.8),
+            'bordercolor': self.colors['secondary'],
+            'borderwidth': 1,
+            'x': 0.97,
+            'y': 0.03,
+            'xanchor': 'right',
+            'yanchor': 'bottom'
         }
-        
-        # Create figure
+
+    def plot_classification_report(self, metrics: Dict[str, float], n_samples: int) -> go.Figure:
+        """Create visualization of the headline metrics measured on the test set.
+
+        Precision, recall and F1 are the support-weighted averages; macro F1
+        (every class counts the same) is shown next to them because it is the
+        figure to watch when classes are imbalanced.
+        """
+        names = ['Accuracy', 'Precision', 'Recall', 'F1-Score', 'Macro F1']
+        values = [
+            metrics['accuracy'],
+            metrics['precision_weighted'],
+            metrics['recall_weighted'],
+            metrics['f1_weighted'],
+            metrics['f1_macro'],
+        ]
+
         fig = go.Figure()
-        
-        # Add bars
         fig.add_trace(go.Bar(
-            x=metric_data['names'],
-            y=metric_data['values'],
-            text=[f'{value:.3f}' for value in metric_data['values']],
+            x=names,
+            y=values,
+            text=[f'{value:.3f}' for value in values],
             textposition='auto',
             marker=dict(
-                color=[self.colors['primary'], self.colors['secondary'], 
-                    self.colors['icon'], self.colors['primary']],
+                color=self.colors['primary'],
                 line=dict(color=self.colors['accent'], width=1)
             ),
             hovertemplate='%{x}: %{y:.4f}<extra></extra>'
         ))
-        
-        # Set layout
+
         layout = self._create_base_layout('Model Performance Metrics')
-        
-        # Update axis layouts with enhanced grid configuration
         layout.update({
             'xaxis': self._create_axis_layout('Metrics'),
             'yaxis': {
@@ -354,18 +347,21 @@ class ModelVisualization:
                 'gridwidth': 1,
                 'dtick': 0.2,
                 'tickformat': '.1f'
-            }
+            },
+            'showlegend': False
         })
-        
         fig.update_layout(layout)
-        
-        # Add samples annotation
+
+        baseline = metrics.get('majority_baseline_accuracy')
+        note = f'<b>Test samples:</b> {int(n_samples):,}'
+        if baseline is not None:
+            note += f' &nbsp;|&nbsp; <b>Majority-class baseline accuracy:</b> {baseline:.3f}'
         fig.add_annotation(
             x=0.5,
             y=1.08,
             xref='paper',
             yref='paper',
-            text=f'<b>Total Samples:</b> {int(metrics["support"]):,}',
+            text=note,
             showarrow=False,
             font=dict(
                 size=14,
@@ -375,69 +371,65 @@ class ModelVisualization:
             xanchor='center',
             yanchor='bottom'
         )
-        
+
         return fig
 
-    def plot_confusion_matrix(self, y_true: np.ndarray, y_pred: np.ndarray) -> go.Figure:
-        """Create enhanced confusion matrix visualization."""
-        cm = confusion_matrix(y_true, y_pred)
-        unique_labels = sorted(np.unique(y_true))
-        
+    def plot_confusion_matrix(self, confusion: np.ndarray, labels: Sequence[str]) -> go.Figure:
+        """Create confusion matrix heatmap (rows: true label, columns: predicted label)."""
+        labels = [str(label) for label in labels]
         fig = go.Figure(data=go.Heatmap(
-            z=cm,
-            x=unique_labels,
-            y=unique_labels,
-            colorscale=[[0, self.colors['accent']], 
-                       [0.5, self.colors['secondary']], 
-                       [1, self.colors['primary']]],
-            text=cm,
+            z=confusion,
+            x=labels,
+            y=labels,
+            colorscale=[[0, self.colors['background']], [1, self.colors['primary']]],
+            text=confusion,
             texttemplate="%{text}",
-            textfont={"size": 16, "color": self.colors['text']},
-            hoverongaps=False
+            textfont={"size": 16},
+            hovertemplate="True: %{y}<br>Predicted: %{x}<br>Count: %{z}<extra></extra>",
+            hoverongaps=False,
+            xgap=2,
+            ygap=2
         ))
-        
+
         layout = self._create_base_layout('Confusion Matrix')
         layout.update({
             'xaxis': {
                 **self._create_axis_layout('Predicted Label'),
                 'tickangle': 0,
-                'showgrid': True,
+                'type': 'category',
+                'showgrid': False,
                 'zeroline': False
             },
             'yaxis': {
                 **self._create_axis_layout('True Label'),
                 'autorange': "reversed",
-                'showgrid': True,
+                'type': 'category',
+                'showgrid': False,
                 'zeroline': False
             }
         })
-        
+
         fig.update_layout(layout)
         return fig
 
-    def plot_roc_curve(self, y_true: np.ndarray, y_pred: np.ndarray) -> Optional[go.Figure]:
-        """Create enhanced ROC curve visualization."""
-        unique_labels = sorted(np.unique(y_true))
-        if len(unique_labels) != 2:
-            return None
-        
-        positive_label = unique_labels[1]
-        y_true_numeric = np.where(y_true == positive_label, 1, 0)
-        fpr, tpr, _ = roc_curve(y_true_numeric, y_pred, pos_label=1)
+    def plot_roc_curve(self, y_true: np.ndarray, y_score: np.ndarray, positive_label: str) -> go.Figure:
+        """Create ROC curve for a binary problem (``y_score``: probability of ``positive_label``)."""
+        y_true_numeric = (np.asarray(y_true).astype(str) == str(positive_label)).astype(int)
+        fpr, tpr, _ = roc_curve(y_true_numeric, y_score, pos_label=1)
         roc_auc = auc(fpr, tpr)
-        
+
         fig = go.Figure()
-        
+
         # Add ROC curve
         fig.add_trace(go.Scatter(
-            x=fpr, 
+            x=fpr,
             y=tpr,
             name=f'ROC (AUC = {roc_auc:.3f})',
             line=dict(color=self.colors['primary'], width=3),
             fill='tozeroy',
-            fillcolor=f'rgba{tuple(list(int(self.colors["primary"][i:i+2], 16) for i in (1, 3, 5)) + [0.1])}'
+            fillcolor=hex_to_rgba(self.colors['primary'], 0.1)
         ))
-        
+
         # Add random line
         fig.add_trace(go.Scatter(
             x=[0, 1],
@@ -446,41 +438,23 @@ class ModelVisualization:
             name='Random',
             line=dict(dash='dash', color=self.colors['secondary'], width=2)
         ))
-        
+
         layout = self._create_base_layout('ROC Curve Analysis', f'Positive class: {positive_label}')
         layout.update({
             'xaxis': self._create_axis_layout('False Positive Rate'),
             'yaxis': self._create_axis_layout('True Positive Rate'),
             'legend': self._create_legend_layout()
         })
-        
+
         fig.update_layout(layout)
         return fig
 
-    def _create_legend_layout(self) -> Dict[str, Any]:
-        """Create standardized legend layout."""
-        return {
-            'font': dict(color=self.colors['text'], size=14, family=self.layout_config['font_family']),
-            'bgcolor': f'rgba{tuple(list(int(self.colors["background"][i:i+2], 16) for i in (1, 3, 5)) + [0.8])}',
-            'bordercolor': self.colors['secondary'],
-            'borderwidth': 1,
-            'x': 0.97,
-            'y': 0.03,
-            'xanchor': 'right',
-            'yanchor': 'bottom'
-        }
+    def plot_precision_recall_curve(self, y_true: np.ndarray, y_score: np.ndarray, positive_label: str) -> go.Figure:
+        """Create precision-recall curve for a binary problem."""
+        y_true_numeric = (np.asarray(y_true).astype(str) == str(positive_label)).astype(int)
+        precision, recall, _ = precision_recall_curve(y_true_numeric, y_score, pos_label=1)
+        avg_precision = average_precision_score(y_true_numeric, y_score, pos_label=1)
 
-    def plot_precision_recall_curve(self, y_true: np.ndarray, y_pred: np.ndarray) -> Optional[go.Figure]:
-        """Create enhanced precision-recall curve visualization."""
-        unique_labels = sorted(np.unique(y_true))
-        if len(unique_labels) != 2:
-            return None
-            
-        positive_label = unique_labels[1]
-        y_true_numeric = np.where(y_true == positive_label, 1, 0)
-        precision, recall, _ = precision_recall_curve(y_true_numeric, y_pred, pos_label=1)
-        avg_precision = average_precision_score(y_true_numeric, y_pred, pos_label=1)
-        
         fig = go.Figure()
         fig.add_trace(go.Scatter(
             x=recall,
@@ -488,200 +462,172 @@ class ModelVisualization:
             name=f'PR (AP = {avg_precision:.3f})',
             line=dict(color=self.colors['primary'], width=3),
             fill='tozeroy',
-            fillcolor=f'rgba{tuple(list(int(self.colors["primary"][i:i+2], 16) for i in (1, 3, 5)) + [0.1])}'
+            fillcolor=hex_to_rgba(self.colors['primary'], 0.1)
         ))
-        
+
         layout = self._create_base_layout('Precision-Recall Analysis', f'Positive class: {positive_label}')
         layout.update({
             'xaxis': self._create_axis_layout('Recall'),
             'yaxis': self._create_axis_layout('Precision'),
-            'legend': self._create_legend_layout()
+            'legend': self._create_legend_layout(),
+            'showlegend': True
         })
-        
+
         fig.update_layout(layout)
         return fig
 
-    def plot_feature_importance(self, feature_names: List[str], top_n: int = 50, trained_model=None) -> Optional[go.Figure]:
-        """Create enhanced feature importance visualization."""
-        try:
-            if trained_model is None:
-                print("No trained model provided for feature importance")
-                return None
-                
-            importance = trained_model.get_feature_importance()
-            feature_names = self._process_feature_names(feature_names, len(importance))
-            
-            importance_df = pd.DataFrame({
-                'feature': feature_names[:len(importance)],
-                'importance': importance
-            }).sort_values('importance', ascending=True)
-            
-            top_features = importance_df.tail(min(top_n, len(importance_df)))
-            
-            fig = go.Figure()
-            fig.add_trace(go.Bar(
-                x=top_features['importance'],
-                y=top_features['feature'],
-                orientation='h',
-                marker=dict(
-                    color=top_features['importance'],
-                    colorscale=[[0, self.colors['secondary']], [1, self.colors['primary']]],
-                    line=dict(color=self.colors['accent'], width=1)
-                )
-            ))
-            
-            layout = self._create_base_layout('Feature Importance Analysis')
-            layout.update({
-                'height': max(600, len(top_features) * 25),
-                'xaxis': self._create_axis_layout('Importance Score'),
-                'yaxis': {
-                    **self._create_axis_layout('Features'),
-                    'categoryorder': 'total ascending'
-                },
-                'showlegend': False
-            })
-            
-            fig.update_layout(layout)
-            return fig
-            
-        except Exception as e:
-            print(f"Error in feature importance calculation: {str(e)}")
-            import traceback
-            traceback.print_exc()
+    def plot_feature_importance(self, features: pd.DataFrame) -> Optional[go.Figure]:
+        """Create feature importance chart from a ``feature`` / ``importance`` table."""
+        if features is None or features.empty:
             return None
+        ordered = features.sort_values('importance', ascending=True)
 
-    def _process_feature_names(self, feature_names: List[str], importance_length: int) -> List[str]:
-        """Process feature names to match importance length."""
-        if len(feature_names) > importance_length:
-            return feature_names[:importance_length]
-        elif len(feature_names) < importance_length:
-            return list(feature_names) + [f'feature_{i}' for i in range(importance_length - len(feature_names))]
-        return feature_names
-    
-    def plot_binary_classification_metrics(self, test_df: pd.DataFrame, y_pred_proba: pd.DataFrame, target_col:str):
-        """Plot ROC and PR curves for binary classification."""
-        if st.session_state.n_classes != 2:
-            return
+        fig = go.Figure()
+        fig.add_trace(go.Bar(
+            x=ordered['importance'],
+            y=ordered['feature'],
+            orientation='h',
+            marker=dict(
+                color=self.colors['primary'],
+                line=dict(color=self.colors['accent'], width=1)
+            ),
+            hovertemplate='<b>%{y}</b><br>Importance: %{x:.3f}<extra></extra>'
+        ))
 
-        # Get unique labels from the data
-        unique_labels = sorted(test_df[target_col].unique())
-        # Use the second label (positive class) for binary metrics
-        positive_label = unique_labels[1]
-        
-        # Get probabilities for positive class
-        if isinstance(y_pred_proba, pd.DataFrame):
-            y_pred_proba_binary = y_pred_proba[positive_label].values
-        else:
-            y_pred_proba_binary = y_pred_proba[:, 1]
-        
-        col3, col4 = st.columns(2)
-        with col3:
-            roc_fig = self.plot_roc_curve(
-                test_df[target_col],
-                y_pred_proba_binary
-            )
-            if roc_fig:
-                st.plotly_chart(roc_fig)
-        
-        with col4:
-            pr_fig = self.plot_precision_recall_curve(
-                test_df[target_col],
-                y_pred_proba_binary
-            )
-            if pr_fig:
-                st.plotly_chart(pr_fig)
+        layout = self._create_base_layout('Feature Importance Analysis')
+        layout.update({
+            'height': max(600, len(ordered) * 25),
+            'xaxis': self._create_axis_layout('Importance Score'),
+            'yaxis': {**self._create_axis_layout('Features'), 'type': 'category'},
+            'showlegend': False
+        })
+
+        fig.update_layout(layout)
+        return fig
+
+
+##########################################################################################
+############################## Real-Time Prediction Analysis
+def plot_confidence_gauge(confidence: float) -> go.Figure:
+    """Gauge showing the model's confidence (0-1) in the class it predicted."""
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number",
+        value=float(confidence) * 100,
+        number={'suffix': '%', 'valueformat': '.1f'},
+        domain={'x': [0, 1], 'y': [0, 1]},
+        title={'text': "Confidence Score", 'font': {'size': 14, 'family': 'Inter'}},
+        gauge={
+            'axis': {'range': [0, 100]},
+            'bar': {'color': COLORS['primary']},
+            'steps': [
+                {'range': [0, 50], 'color': COLORS['accent']},
+                {'range': [50, 100], 'color': COLORS['highlight']}
+            ]
+        }
+    ))
+
+    fig.update_layout(
+        height=350,
+        paper_bgcolor=COLORS['background'],
+        font={'color': COLORS['text']}
+    )
+    return fig
+
+
+def plot_probability_distribution(labels: Sequence[str], probabilities: Sequence[float]) -> go.Figure:
+    """Bar chart of the predicted probability of every class."""
+    labels = [str(label) for label in labels]
+    fig = go.Figure(data=[
+        go.Bar(
+            x=labels,
+            y=list(probabilities),
+            marker=dict(
+                color=[series_color(i) for i in range(len(labels))],
+                pattern=dict(shape=[series_pattern(i) for i in range(len(labels))]),
+                line=dict(color=COLORS['background'], width=1)
+            ),
+            hovertemplate='<b>%{x}</b><br>Probability: %{y:.3f}<extra></extra>'
+        )
+    ])
+
+    fig.update_layout(
+        height=350,
+        paper_bgcolor=COLORS['background'],
+        plot_bgcolor=COLORS['background'],
+        font={'color': COLORS['text'], 'family': 'Inter'},
+        margin=dict(l=40, r=40, t=40, b=40),
+        xaxis={'showgrid': False, 'type': 'category'},
+        yaxis={
+            'title': 'Probability',
+            'showgrid': True,
+            'gridcolor': COLORS['accent'],
+            'range': [0, 1]
+        }
+    )
+    return fig
+
 
 ##########################################################################################
 ############################## Batch Prediction Analysis
+def probability_columns(df: pd.DataFrame) -> List[str]:
+    """Columns that hold per-label probabilities, in their order of appearance."""
+    return [col for col in df.columns if str(col).endswith('_probability')]
+
+
 def plot_predictions_by_file(df: pd.DataFrame) -> go.Figure:
+    """Grouped bars with the probability of every label for each file."""
+    prob_cols = probability_columns(df)
+    colors = COLORS
+    font_family = 'Inter, Arial, sans-serif'
 
-    # Get probability columns (columns ending with _probability)
-    prob_cols = [col for col in df.columns if col.endswith('_probability')]
-    
-    # Consistent color scheme matching the application theme
-    colors = {
-        'primary': '#374B5D',    # Primary blue
-        'secondary': '#935F4C',   # Secondary brown
-        'accent': '#E0D7C7',      # Accent beige
-        'background': '#E0D7C7',  # Accent beige
-        'text': '#1B1821',        # Text color
-        'highlight': '#F1E2AD',   # Highlight yellow
-        'icon': '#56382D'         # Dark brown
-    }
-    
-    # Create base color sequence with primary colors first
-    color_sequence = [
-        colors['primary'], 
-        colors['secondary'], 
-        colors['accent'],
-        colors['icon'],
-        colors['highlight']
-    ]
-    
-    # Add more colors if needed
-    additional_colors = ['#4A6A8A', '#BC7967', '#D4C5B9', '#2C3E50', '#8B4B45']
-    if len(prob_cols) > len(color_sequence):
-        color_sequence.extend(additional_colors[:len(prob_cols) - len(color_sequence)])
-    
-    # Limit to the number of probability columns
-    color_sequence = color_sequence[:len(prob_cols)]
-
-    # Create figure
     fig = go.Figure()
-    
-    # Add vertical separators between files for better visual separation
-    for i in range(len(df['filename'])):
-        fig.add_vline(
-            x=i + 0.5,
-            line_width=1,
-            line_dash="dash",
-            line_color="gray",
-            opacity=0.3
-        )
-    
+
     # Add prediction bars for each label
-    for prob_col, color in zip(prob_cols, color_sequence):
-        label = prob_col.replace('_probability', '')
+    for index, prob_col in enumerate(prob_cols):
+        label = prob_col[:-len('_probability')]
         fig.add_trace(go.Bar(
             name=label,
             x=df['filename'],
             y=df[prob_col],
-            marker_color=color,
-            marker_line=dict(
-                color=colors['background'],
-                width=1
+            marker=dict(
+                color=series_color(index),
+                pattern=dict(shape=series_pattern(index)),
+                line=dict(color=colors['background'], width=1)
             ),
             hovertemplate=
                 "<b>%{x}</b><br>" +
                 f"{label}: %{{y:.3f}}<br>" +
                 "<extra></extra>"
         ))
-    
+
     # Configure layout with consistent styling
     fig.update_layout(
         title={
             'text': 'Prediction Probabilities by File',
             'font': {
-                'family': 'Inter, Arial, sans-serif',
+                'family': font_family,
                 'size': 25,
                 'color': colors['text']
             },
             'x': 0.5,
-            'xanchor': 'center'
+            'xanchor': 'center',
+            'y': 0.97,
+            'yanchor': 'top'
         },
-        xaxis_title='',
         yaxis_title={
             'text': 'Probability Score',
             'font': {
-                'family': 'Inter, Arial, sans-serif',
+                'family': font_family,
                 'size': 16,
                 'color': colors['text']
             }
         },
         barmode='group',
+        bargroupgap=0.05,
         height=600,
         xaxis=dict(
-            range=[-0.5, len(df['filename']) - 0.5],
+            type='category',
+            range=[-0.5, len(df) - 0.5],
             rangeslider=dict(
                 visible=True,
                 thickness=0.05,
@@ -691,7 +637,7 @@ def plot_predictions_by_file(df: pd.DataFrame) -> go.Figure:
             ),
             tickangle=45,
             tickfont=dict(
-                family='Inter, Arial, sans-serif',
+                family=font_family,
                 size=12,
                 color=colors['text']
             )
@@ -703,23 +649,25 @@ def plot_predictions_by_file(df: pd.DataFrame) -> go.Figure:
             zerolinecolor=colors['secondary'],
             zerolinewidth=2,
             tickfont=dict(
-                family='Inter, Arial, sans-serif',
+                family=font_family,
                 size=12,
                 color=colors['text']
             )
         ),
-        margin=dict(b=100, l=50, r=50, t=80),
-        plot_bgcolor='white',
+        margin=dict(b=100, l=50, r=50, t=120),
+        plot_bgcolor=colors['background'],
         paper_bgcolor=colors['background'],
         font=dict(
-            family='Inter, Arial, sans-serif',
+            family=font_family,
             color=colors['text'],
             size=14
         ),
+        showlegend=True,
         legend=dict(
+            # Above the plot: below it the legend collided with the file names and the range slider
             orientation='h',
-            yanchor='top',
-            y=-0.15,
+            yanchor='bottom',
+            y=1.02,
             xanchor='center',
             x=0.5,
             bgcolor=colors['background'],
@@ -737,5 +685,5 @@ def plot_predictions_by_file(df: pd.DataFrame) -> go.Figure:
             'line': dict(color=colors['secondary'], width=2)
         }]
     )
-    
+
     return fig

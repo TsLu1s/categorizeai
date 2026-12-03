@@ -1,34 +1,42 @@
 import streamlit as st
-import subprocess
 
-from scheme.ollama_models import (get_model_info, 
-                                  get_ollama_models,
-                                  create_models_dataframe, 
+from scheme.ollama_client import (OllamaClient, OllamaError, OllamaUnavailableError,
+                                  PullProgress, is_valid_model_name)
+from scheme.ollama_models import (get_model_info,
+                                  create_models_dataframe,
                                   display_models_library)
 
-def pull_model(model_name):
+def pull_model(model_name, client=None):
+    """Download a model through the Ollama API, showing live progress."""
+    client = client or OllamaClient()
+    model_name = (model_name or "").strip()
+    if not is_valid_model_name(model_name):
+        st.error(f"❌ '{model_name}' is not a valid model name. Use a name such as llama3.2 or mistral:7b.")
+        return False
+
+    progress_bar = st.progress(0.0, text=f"🤖 Downloading {model_name} ... This may take a bit depending on the model size")
+    tracker = PullProgress()
     try:
-        with st.spinner(f'🤖 Downloading {model_name}  ... This may take a bit depending on the model size'):
-            # Run the download command
-            process = subprocess.run(
-                ['ollama', 'pull', model_name],
-                capture_output=True,
-                text=True,
-                encoding='utf-8',
-                errors='replace'
-            )
-            
-            if process.returncode == 0:
-                st.success(f"✅ Successfully installed {model_name}")
-            else:
-                st.error(f"❌ Error pulling {model_name}: {process.stderr}")
-                
-    except Exception as e:
-        st.error(f"❌ Error downloading {model_name}: {str(e)}")
+        for event in client.pull(model_name):
+            fraction = tracker.update(event)
+            progress_bar.progress(fraction, text=f"🤖 Downloading {model_name}: {tracker.status} ({fraction:.0%})")
+    except OllamaUnavailableError:
+        st.error(f"❌ Ollama is not reachable at {client.base_url}. Install and start Ollama first.")
+        return False
+    except OllamaError as e:
+        st.error(f"❌ Error pulling {model_name}: {str(e)}")
+        return False
+    finally:
+        progress_bar.empty()
+
+    st.success(f"✅ Successfully installed {model_name}")
+    return True
 
 def display_models():
+    client = OllamaClient()
+
     # Main title with styling
-    st.markdown(f'<h1 class="main-header"> LLM Text Classification - Models Management</h1>', unsafe_allow_html=True)
+    st.markdown('<h1 class="main-header"> LLM Text Classification - Models Management</h1>', unsafe_allow_html=True)
     st.markdown('---')
 
     # Styled download button for Ollama installation
@@ -39,11 +47,15 @@ def display_models():
 
     col1, _ = st.columns([3, 6])
     with col1:
-        new_model = st.text_input("Enter the name of the model you want to download:", 
-                                placeholder="e.g., llama3.2, mistral, gemma... (Press Enter to download)",
-                                key="model_input")
-        if new_model:  # When Enter is pressed and there's input
-            pull_model(new_model)
+        # A form makes the download an explicit action: without it the model
+        # would be pulled again on every rerun while the field holds a value.
+        with st.form("llm_pull_form", clear_on_submit=True, border=False):
+            new_model = st.text_input("Enter the name of the model you want to download:",
+                                    placeholder="e.g., llama3.2, mistral, gemma... (Press Enter to download)",
+                                    key="llm_pull_model_name")
+            submitted = st.form_submit_button("Download")
+        if submitted and new_model and new_model.strip():
+            pull_model(new_model, client)
         # Hardware requirements panel
         st.markdown(
         """
@@ -59,7 +71,7 @@ def display_models():
                 </ul>
             </div>
         </div>
-        """, 
+        """,
         unsafe_allow_html=True
         )
 
@@ -71,22 +83,30 @@ def display_models():
     </div>
     """, unsafe_allow_html=True)
 
-    available_models = get_ollama_models()
+    try:
+        available_models = client.list_chat_models()
+    except OllamaUnavailableError:
+        available_models = None
+        st.warning(f"Ollama is not reachable at {client.base_url}. Install and start Ollama to manage models.")
+    except OllamaError as e:
+        available_models = None
+        st.error(f"Error fetching models from Ollama: {str(e)}")
+
     if available_models:
         for model in available_models:
             with st.expander(f"📦 {model}"):
-                model_info = get_model_info(model)
+                model_info = get_model_info(model, client)
                 if model_info:
                     st.code(model_info, language="yaml")
-    else:
-        st.info("No models currently installed. Use the Download tab to install models.")
+    elif available_models is not None:
+        st.info("No models currently installed. Enter a model name above to download one.")
 
-    st.markdown('---') 
+    st.markdown('---')
 
     # Apply styling and display
     models_df = create_models_dataframe()
     display_models_library(models_df)
-        
+
 
 def run():
     display_models()

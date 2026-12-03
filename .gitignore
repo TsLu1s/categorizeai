@@ -1,6 +1,17 @@
-/scheme/__pycache__
-/st_pages/llm_classifier/__pycache__
-/st_pages/supervised_classification/__pycache__
-/st_pages/zero_shot/__pycache__
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# User data: experiments (uploaded datasets and trained models) stay local
+/st_pages/experiments/
+
+# Training artefacts
+catboost_info/
+
+# OS
 .DS_Store
-/__pycache__

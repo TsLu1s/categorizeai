@@ -1,28 +1,22 @@
 import pandas as pd
 from pandas.io.formats.style import Styler
 import streamlit as st
-import subprocess
-import requests
+
+from scheme.ollama_client import OllamaClient, OllamaError, describe_model
 
 def get_ollama_models() -> list:
     """
-    Retrieves available models from Ollama API.
-    
-    Sends GET request to Ollama API endpoint and processes response to extract
-    valid model names, filtering out failed or invalid models.
-    
+    Retrieves the installed models that can be used for classification.
+
+    Queries the local Ollama API (with a timeout) and filters out embedding
+    models and failed downloads.
+
     Returns:
         list: List of available model names, empty if API unreachable
     """
     try:
-        response = requests.get("http://localhost:11434/api/tags")
-        if response.status_code == 200:
-            models = response.json()
-            return [model['name'] for model in models['models']
-                    if all(keyword not in model['name'].lower()
-                        for keyword in ('failed', 'embed', 'bge'))]
-        return []
-    except:
+        return OllamaClient().list_chat_models()
+    except OllamaError:
         return []
 
 
@@ -631,15 +625,15 @@ def create_models_dataframe():
         }
         for name, info in models_info.items()
     ])
-    
+
     return df
 
 def style_dataframe(df: pd.DataFrame) -> Styler:
     """Apply sophisticated styling to the DataFrame with wider cells"""
-    
+
     styles = [
         # Table-wide styles
-        {'selector': 'table', 
+        {'selector': 'table',
          'props': [
              ('border-collapse', 'separate'),
              ('border-spacing', '0 4px'),
@@ -650,9 +644,9 @@ def style_dataframe(df: pd.DataFrame) -> Styler:
              ('table-layout', 'fixed'),  # Added for better column width control
              ('box-shadow', '0 4px 6px rgba(0, 0, 0, 0.1)')
          ]},
-        
+
         # Header styles
-        {'selector': 'thead th', 
+        {'selector': 'thead th',
          'props': [
              ('background-color', '#374B5D'),
              ('color', '#FFFAE5'),
@@ -665,9 +659,9 @@ def style_dataframe(df: pd.DataFrame) -> Styler:
              ('position', 'sticky'),
              ('top', '0')
          ]},
-        
+
         # Index styling
-        {'selector': 'tbody th', 
+        {'selector': 'tbody th',
          'props': [
              ('background-color', '#935F4C'),
              ('color', '#FFFAE5'),
@@ -678,9 +672,9 @@ def style_dataframe(df: pd.DataFrame) -> Styler:
              ('font-size', '17px'),
              ('width', '50px')  # Fixed width for index
          ]},
-        
+
         # Cell styles
-        {'selector': 'td', 
+        {'selector': 'td',
          'props': [
              ('padding', '12px 15px'),
              ('background-color', '#FFFAE5'),
@@ -689,32 +683,32 @@ def style_dataframe(df: pd.DataFrame) -> Styler:
              ('transition', 'all 0.2s ease'),
              ('line-height', '1.6')  # Improved line height for readability
          ]},
-        
+
         # Row hover effect
-        {'selector': 'tbody tr:hover td', 
+        {'selector': 'tbody tr:hover td',
          'props': [
              ('background-color', '#F1E2AD'),
              ('transform', 'scale(1.01)'),
              ('box-shadow', '0 2px 4px rgba(0, 0, 0, 0.05)')
          ]},
-        
+
         # Row hover effect for index
-        {'selector': 'tbody tr:hover th', 
+        {'selector': 'tbody tr:hover th',
          'props': [
              ('transform', 'scale(1.01)'),
              ('box-shadow', '0 2px 4px rgba(0, 0, 0, 0.05)')
          ]},
-        
+
         # Model name column
-        {'selector': 'td:first-child', 
+        {'selector': 'td:first-child',
          'props': [
              ('font-weight', '600'),
              ('color', '#374B5D'),
              ('width', '100px')  # Fixed width for model name
          ]},
-        
+
         # Description column
-        {'selector': 'td:nth-child(2)', 
+        {'selector': 'td:nth-child(2)',
          'props': [
              ('text-align', 'left'),
              ('line-height', '1.6'),
@@ -722,20 +716,14 @@ def style_dataframe(df: pd.DataFrame) -> Styler:
              ('white-space', 'normal'),
              ('padding-right', '20px')
          ]},
-        
+
         # Parameter Sizes column
-        {'selector': 'td:nth-child(3)', 
+        {'selector': 'td:nth-child(3)',
          'props': [
              ('width', '1000px'),  # Increased width for parameter sizes
              ('text-align', 'left'),
              ('white-space', 'normal')
          ]},
-        
-        {'selector': 'td:nth-child(5)', 
-         'props': [
-             ('width', '200px'),
-             ('text-align', 'center')
-         ]}
 
     ]
 
@@ -761,55 +749,20 @@ def display_models_library(df: pd.DataFrame):
     styled_df = style_dataframe(df)
     st.markdown(styled_df.to_html(escape=False), unsafe_allow_html=True)
 
-def get_model_info(model_name):
+def get_model_info(model_name, client=None):
+    """Return a formatted summary of an installed model, read from the Ollama API."""
+    client = client or OllamaClient()
     try:
-        result = subprocess.run(['ollama', 'show', model_name], capture_output=True, text=True)
-
-        if result.returncode != 0 or not result.stdout:
-            return "\n".join([
-                "",
-                "⚠️ Model Information Unavailable",
-                "-------------------------",
-                "Unable to fetch model details. The model might be:",
-                "• Still downloading",
-                "• Partially downloaded",
-                "• Not properly installed",
-                "",
-                f"You can try: 'ollama show {model_name}' in terminal for more details."
-            ])
-
-        raw_info = result.stdout.strip()
-        
-        def get_value(key):
-            try:
-                return raw_info.split(key)[1].split('\n')[0].strip()
-            except:
-                return 'N/A'
-                
-        def get_section(start_key, end_key='Parameters'):
-            try:
-                return raw_info.split(start_key)[1].split(end_key)[0].strip()
-            except:
-                return 'N/A'
-
-        # Build the display text piece by piece
-        display_text = [
+        return describe_model(client.show(model_name))
+    except OllamaError:
+        return "\n".join([
             "",
-            "📱 Model Architecture",
-            "-------------------",
-            f"• Architecture: {get_value('architecture')}",
-            f"• Parameters: {get_value('parameters')}",
-            f"• Quantization: {get_value('quantization')}",
+            "⚠️ Model Information Unavailable",
+            "-------------------------",
+            "Unable to fetch model details. The model might be:",
+            "• Still downloading",
+            "• Partially downloaded",
+            "• Not properly installed",
             "",
-            "🔄 Context Settings",
-            "----------------",
-            f"• Context Length: {get_value('context length')}",
-            f"• Embedding Length: {get_value('embedding length')}",
-            "",
-        ]
-        
-        return "\n".join(display_text)
-        
-    except Exception as e:
-        st.error(f"Error fetching model info: {e}")
-        return None
+            f"You can try: 'ollama show {model_name}' in terminal for more details."
+        ])

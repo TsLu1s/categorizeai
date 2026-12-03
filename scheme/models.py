@@ -1,153 +1,287 @@
-import numpy as np
-from catboost import CatBoostClassifier
+from typing import Any, List, Optional, Tuple
 
-class CatBoost_NLPClassifier:
+import joblib
+import numpy as np
+
+
+def _as_labels(y) -> np.ndarray:
+    """Labels are always handled as plain strings (never pandas extension arrays)."""
+    return np.asarray([str(label) for label in y], dtype=object)
+
+
+class _NLPClassifier:
+    """Shared behaviour of the text classifiers (scikit-learn-like interface).
+
+    Features and labels are passed separately and features may be a SciPy sparse
+    matrix (the natural output of a TF-IDF vectorizer), so no dense copy of the
+    document-term matrix is ever created.
+    """
+
+    model: Any = None
+    problem_type: Optional[str] = None
+    is_fitted_: bool = False
+
+    def _detect_problem_type(self, y) -> None:
+        """
+        Automatically detects whether the classification task is binary or multiclass.
+
+        Raises:
+            ValueError: If fewer than two distinct labels are present
+        """
+        unique_labels = np.unique(y)
+        if len(unique_labels) < 2:
+            raise ValueError("At least two different labels are required to train a classifier.")
+        self.problem_type = 'binary' if len(unique_labels) == 2 else 'multiclass'
+
+    @staticmethod
+    def _as_features(X) -> Any:
+        """Sparse matrices are kept sparse, as 32-bit floats."""
+        if hasattr(X, 'tocsr'):
+            return X.tocsr().astype(np.float32)
+        return X
+
+    def check_is_fitted(self) -> None:
+        """
+        Checks if the model has been fitted.
+
+        Raises:
+            AttributeError: If the model hasn't been fitted yet
+        """
+        if not self.is_fitted_ or self.model is None:
+            raise AttributeError("Model not fitted yet. Call 'fit' first.")
+
+    @property
+    def classes_(self) -> List[str]:
+        """Class labels in the column order of ``predict_proba``."""
+        self.check_is_fitted()
+        return [str(label) for label in self.model.classes_]
+
+    def predict(self, X) -> np.ndarray:
+        """
+        Generate predictions for new data.
+
+        Parameters:
+            X (array-like or sparse matrix): Features with the same columns as the training data
+
+        Returns:
+            numpy.ndarray: One-dimensional array of predicted class labels (strings)
+
+        Raises:
+            AttributeError: If the model hasn't been fitted yet
+        """
+        self.check_is_fitted()
+        predictions = np.asarray(self.model.predict(self._as_features(X))).ravel()
+        return _as_labels(predictions)
+
+    def predict_proba(self, X) -> np.ndarray:
+        """
+        Generate probability predictions for new data.
+
+        Parameters:
+            X (array-like or sparse matrix): Features with the same columns as the training data
+
+        Returns:
+            numpy.ndarray: Array of shape (n_samples, n_classes); columns follow ``classes_``
+
+        Raises:
+            AttributeError: If the model hasn't been fitted yet
+        """
+        self.check_is_fitted()
+        return np.asarray(self.model.predict_proba(self._as_features(X)))
+
+
+class CatBoost_NLPClassifier(_NLPClassifier):
     """
     A wrapper class for CatBoost specifically designed for NLP classification tasks.
-    
+
     This classifier automatically detects whether the task is binary or multiclass classification
     and configures CatBoost accordingly. It provides a scikit-learn-like interface for ease of use.
-    
+
     Parameters:
-        label_column (str): Name of the column containing the target labels
-        eval_metric (str, optional): Metric to evaluate the model. Defaults to 'Precision'
         verbose (bool, optional): Whether to show training progress. Defaults to False
-        iterations (int, optional): Number of trees to build. Defaults to 1000
+        iterations (int, optional): Maximum number of trees to build. Defaults to 1000
         learning_rate (float, optional): Learning rate for gradient descent. Defaults to 0.03
-        
+        early_stopping_rounds (int, optional): Only used when a validation set is given to ``fit``:
+            training stops after this many iterations without improvement. Defaults to 50
+        random_seed (int, optional): Seed for reproducible training. Defaults to 42
+
     Attributes:
         model: The underlying CatBoost model instance
         problem_type (str): Type of classification problem ('binary' or 'multiclass')
         is_fitted_ (bool): Whether the model has been fitted
     """
-    
-    def __init__(self, 
-                 label_column,
-                 verbose=False, 
-                 iterations=1000,
-                 learning_rate=0.03):
-        self.label_column = label_column
+
+    model_type = 'catboost'
+    file_suffix = '_model.cbm'
+
+    def __init__(self,
+                 verbose: bool = False,
+                 iterations: int = 1000,
+                 learning_rate: Optional[float] = 0.03,
+                 early_stopping_rounds: int = 50,
+                 random_seed: int = 42):
         self.verbose = verbose
         self.iterations = iterations
         self.learning_rate = learning_rate
+        self.early_stopping_rounds = early_stopping_rounds
+        self.random_seed = random_seed
         self.model = None
         self.problem_type = None
-        
-    def _detect_problem_type(self, y):
-        """
-        Automatically detects whether the classification task is binary or multiclass.
-        
-        Parameters:
-            y (array-like): Target labels
-            
-        Note:
-            Sets the problem_type attribute to either 'binary' or 'multiclass'
-        """
-        unique_labels = np.unique(y)
-        if len(unique_labels) == 2:
-            self.problem_type = 'binary'
-        else:
-            self.problem_type = 'multiclass'
-            
-    def fit(self, train_data, eval_set=None):
+        self.is_fitted_ = False
+
+    def fit(self, X, y, eval_set: Optional[Tuple[Any, Any]] = None):
         """
         Fits the CatBoost model on the training data.
-        
+
         Parameters:
-            train_data (pd.DataFrame): Training data including both features and label column
-            eval_set (tuple, optional): (X_val, y_val) for validation during training
-        
+            X (array-like or sparse matrix): Training features
+            y (array-like): Training labels
+            eval_set (tuple, optional): (X_val, y_val) used for early stopping
+
         Returns:
             self: The fitted classifier
-            
-        Note:
-            The training data must include the label column specified during initialization
         """
-        y = train_data[self.label_column]
-        X = train_data.drop(columns=[self.label_column])
-        
+        from catboost import CatBoostClassifier
+
+        y = _as_labels(y)
         self._detect_problem_type(y)
-        
+
         # Configure CatBoost parameters based on problem type
         params = {
             'iterations': self.iterations,
-            'learning_rate': self.learning_rate,
             'verbose': self.verbose,
-            'loss_function': 'Logloss' if self.problem_type == 'binary' else 'MultiClass',        
-            }
-        
+            'loss_function': 'Logloss' if self.problem_type == 'binary' else 'MultiClass',
+            'random_seed': self.random_seed,
+            'allow_writing_files': False,  # no catboost_info/ folder in the working directory
+        }
+        if self.learning_rate is not None:
+            params['learning_rate'] = self.learning_rate
+
         self.model = CatBoostClassifier(**params)
-        
-        # Prepare validation set if provided
+
         if eval_set is not None:
             X_val, y_val = eval_set
-            self.model.fit(X, y, eval_set=(X_val, y_val))
+            self.model.fit(
+                self._as_features(X), y,
+                eval_set=(self._as_features(X_val), _as_labels(y_val)),
+                early_stopping_rounds=self.early_stopping_rounds,
+            )
         else:
-            self.model.fit(X, y)
-        
+            self.model.fit(self._as_features(X), y)
+
         self.is_fitted_ = True
         return self
-        
-    def predict(self, test_data):
-        """
-        Generate predictions for test data.
-        
-        Parameters:
-            test_data (pd.DataFrame): Test data with the same features as training data
-            
-        Returns:
-            array-like: Predicted class labels
-            
-        Raises:
-            AttributeError: If the model hasn't been fitted yet
-        """
+
+    @property
+    def n_features_(self) -> int:
+        """Number of features the model was trained on."""
         self.check_is_fitted()
-        if self.label_column in test_data.columns:
-            test_data = test_data.drop(columns=[self.label_column])
-        return self.model.predict(test_data)
-    
-    def predict_proba(self, test_data):
-        """
-        Generate probability predictions for test data.
-        
-        Parameters:
-            test_data (pd.DataFrame): Test data with the same features as training data
-            
-        Returns:
-            array-like: Predicted class probabilities. For binary classification,
-                       returns probabilities for each class in a 2D array
-            
-        Raises:
-            AttributeError: If the model hasn't been fitted yet
-        """
+        return len(self.model.feature_names_)
+
+    def feature_importance(self) -> np.ndarray:
+        """Importance of every feature (CatBoost prediction-value change, sums to 100)."""
         self.check_is_fitted()
-        if self.label_column in test_data.columns:
-            test_data = test_data.drop(columns=[self.label_column])
-        return self.model.predict_proba(test_data)
-    
-    def check_is_fitted(self):
-        """
-        Checks if the model has been fitted.
-        
-        Raises:
-            AttributeError: If the model hasn't been fitted yet
-            
-        Note:
-            This method should be called at the beginning of predict and predict_proba
-        """
-        if not hasattr(self, 'is_fitted_') or not self.is_fitted_:
-            raise AttributeError("Model not fitted yet. Call 'fit' first.")
-    
-    def save_model(self, path: str):
+        return np.asarray(self.model.get_feature_importance())
+
+    def describe(self) -> dict:
+        """Training settings worth recording with the model."""
+        self.check_is_fitted()
+        return {
+            'max_iterations': self.iterations,
+            'trees': int(self.model.tree_count_),
+            'learning_rate': self.learning_rate,
+            'random_seed': self.random_seed,
+        }
+
+    def save_model(self, path: str) -> None:
         """Save the model to disk."""
-        if self.model is not None:
-            self.model.save_model(path)
-        else:
+        if self.model is None:
             raise ValueError("No model to save. Model must be fitted first.")
-    
+        self.model.save_model(str(path))
+
     def load_model(self, path: str):
         """Load a saved model from disk."""
+        from catboost import CatBoostClassifier
+
         self.model = CatBoostClassifier()
-        self.model.load_model(path)
+        self.model.load_model(str(path))
+        self.problem_type = 'binary' if len(self.model.classes_) == 2 else 'multiclass'
         self.is_fitted_ = True
         return self
+
+
+class Linear_NLPClassifier(_NLPClassifier):
+    """
+    Logistic-regression text classifier with the same interface as ``CatBoost_NLPClassifier``.
+
+    Linear models are the classic strong baseline for sparse TF-IDF features: they train in a
+    fraction of a second and their coefficients are directly interpretable.
+
+    Parameters:
+        C (float, optional): Inverse regularisation strength. Defaults to 10.0
+        max_iter (int, optional): Maximum number of solver iterations. Defaults to 2000
+        random_seed (int, optional): Seed for reproducible training. Defaults to 42
+    """
+
+    model_type = 'logistic_regression'
+    file_suffix = '_model.joblib'
+
+    def __init__(self, C: float = 10.0, max_iter: int = 2000, random_seed: int = 42):
+        self.C = C
+        self.max_iter = max_iter
+        self.random_seed = random_seed
+        self.model = None
+        self.problem_type = None
+        self.is_fitted_ = False
+
+    def fit(self, X, y, eval_set: Optional[Tuple[Any, Any]] = None):
+        """
+        Fits the logistic regression on the training data (``eval_set`` is accepted for
+        interface compatibility and ignored).
+
+        Returns:
+            self: The fitted classifier
+        """
+        from sklearn.linear_model import LogisticRegression
+
+        y = _as_labels(y)
+        self._detect_problem_type(y)
+        self.model = LogisticRegression(C=self.C, max_iter=self.max_iter, random_state=self.random_seed)
+        self.model.fit(self._as_features(X), y)
+        self.is_fitted_ = True
+        return self
+
+    @property
+    def n_features_(self) -> int:
+        """Number of features the model was trained on."""
+        self.check_is_fitted()
+        return int(self.model.n_features_in_)
+
+    def feature_importance(self) -> np.ndarray:
+        """Importance of every feature: mean absolute coefficient across classes."""
+        self.check_is_fitted()
+        return np.abs(self.model.coef_).mean(axis=0)
+
+    def describe(self) -> dict:
+        """Training settings worth recording with the model."""
+        self.check_is_fitted()
+        return {'C': self.C, 'max_iter': self.max_iter, 'random_seed': self.random_seed}
+
+    def save_model(self, path: str) -> None:
+        """Save the model to disk."""
+        if self.model is None:
+            raise ValueError("No model to save. Model must be fitted first.")
+        joblib.dump(self.model, str(path))
+
+    def load_model(self, path: str):
+        """Load a saved model from disk."""
+        self.model = joblib.load(str(path))
+        self.problem_type = 'binary' if len(self.model.classes_) == 2 else 'multiclass'
+        self.is_fitted_ = True
+        return self
+
+
+CLASSIFIERS = {
+    CatBoost_NLPClassifier.model_type: CatBoost_NLPClassifier,
+    Linear_NLPClassifier.model_type: Linear_NLPClassifier,
+}

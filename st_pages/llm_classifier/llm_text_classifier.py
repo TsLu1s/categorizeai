@@ -1,271 +1,171 @@
 import streamlit as st
-import pandas as pd
-import plotly.graph_objects as go
-from langchain_community.chat_models import ChatOllama
-from langchain.prompts import ChatPromptTemplate
-from langchain.chains import LLMChain
-from langchain.output_parsers import ResponseSchema, StructuredOutputParser
-from typing import List, Dict
+from typing import List
 
-from scheme.plot_analysis import plot_predictions_by_file
-from scheme.ollama_models import get_ollama_models
+from scheme.llm_classification import ERROR_PREDICTION, classify_documents
+from scheme.ollama_client import OllamaClient, OllamaError, OllamaUnavailableError
+from scheme.text_io import documents_from_uploads, validate_labels
+from scheme.ui import label_inputs, render_batch_results, show_load_report
+
+RESULTS_KEY = "llm_results"
+
+
 class LLMZeroShotClassifier:
     def __init__(
         self,
-        batch_size: int = 10,
         max_inputs: int = 50,
     ):
         """Initialize the LLM zero-shot classification interface."""
-        self.batch_size = batch_size
         self.max_inputs = max_inputs
-        
-        self.available_models = get_ollama_models()
-        
-        # Will be set when model is loaded
-        self.classifier = None
-        self.output_parser = None
+        self.client = OllamaClient()
+        self.available_models: List[str] = []
 
-    def setup_classifier(self, model_name: str, temperature: float = 0.1):
-        """Setup the LLM classifier with selected model."""
+    def load_available_models(self) -> None:
+        """Fetch the installed models and explain what to do when none can be used."""
         try:
-            # Initialize the chat model
-            chat_model = ChatOllama(
-                model=model_name,
-                temperature=temperature
+            self.available_models = self.client.list_chat_models()
+        except OllamaUnavailableError:
+            self.available_models = []
+            st.warning(
+                f"Ollama is not reachable at {self.client.base_url}. Install and start Ollama to use "
+                "LLM classification (it cannot run on the hosted demo)."
             )
-            
-            # Define response schemas for structured output
-            response_schemas = [
-                ResponseSchema(name="classification", 
-                             description="The most likely label for the text"),
-                ResponseSchema(name="probabilities", 
-                             description="Dictionary of probabilities for each label")
-            ]
-            
-            # Create output parser
-            self.output_parser = StructuredOutputParser.from_response_schemas(response_schemas)
-            format_instructions = self.output_parser.get_format_instructions()
-            
-            # Create prompt template
-            template = """You are a text classifier. Analyze the following text within the classifying context and assign probabilities for each of these categories: {labels}
-            
-            Context for classification:
-            {context}
+            return
+        except OllamaError as e:
+            self.available_models = []
+            st.error(f"Error fetching models from Ollama: {str(e)}")
+            return
+        if not self.available_models:
+            st.info("No language models are installed yet. Download one in the LLM's Management page.")
 
-            Text: {text}
-            
-            Think about this step by step:
-            1. Read and understand the text carefully
-            2. Consider how well the text matches each possible label
-            3. Assign a probability score between 0 and 1 for each label, where:
-               - 1.0 means absolute certainty
-               - 0.0 means completely inappropriate
-               - The sum of all probabilities should be 1.0
-            
-            {format_instructions}
-            """
-            
-            prompt = ChatPromptTemplate.from_template(template)
-            
-            # Create classification chain
-            self.classifier = LLMChain(
-                llm=chat_model,
-                prompt=prompt,
-                output_parser=self.output_parser
+    def classify(self, files: List, model_name: str, labels: List[str], context: str) -> None:
+        """Classify the uploaded files and keep the results in the session."""
+        # Results of an earlier run must not stay on screen under a failed one.
+        st.session_state.pop(RESULTS_KEY, None)
+        documents, report = documents_from_uploads(files, max_files=self.max_inputs)
+        show_load_report(report)
+        if documents.empty:
+            st.error("None of the uploaded files contains text.")
+            return
+
+        progress_bar = st.progress(0.0, text="Classifying Uploaded Files...")
+
+        def update_progress(done: int, total: int) -> None:
+            progress_bar.progress(done / total, text=f"Classifying Uploaded Files... ({done}/{total})")
+
+        try:
+            results_df = classify_documents(
+                self.client, model_name, documents, labels, context.strip(),
+                progress_callback=update_progress
             )
-            
-            return True
-        except Exception as e:
-            st.error(f"Error loading model: {str(e)}")
-            return False
+        finally:
+            progress_bar.empty()
 
-    def load_files(self, files) -> pd.DataFrame:
-        """Load text files into DataFrame."""
-        texts = []
-        for file in files:
-            if len(texts) >= self.max_inputs:
-                st.warning(f"Maximum input limit reached ({self.max_inputs} texts)")
-                break
-            
-            text = file.read().decode('utf-8')
-            texts.append({
-                'filename': file.name,
-                'text': text
-            })
-        return pd.DataFrame(texts)
+        st.session_state[RESULTS_KEY] = results_df
 
-    def normalize_probabilities(self, prob_dict: Dict[str, float]) -> Dict[str, float]:
-        """Normalize probabilities to ensure they sum to 1.0"""
-        total = sum(prob_dict.values())
-        if total == 0:
-            return {k: 1.0/len(prob_dict) for k in prob_dict}
-        return {k: v/total for k, v in prob_dict.items()}
+    def show_results(self, results_df) -> None:
+        """Display the stored classification results."""
+        st.markdown('### Classification Results')
 
-    def process_batch(self, df: pd.DataFrame, labels: List[str], context: str) -> pd.DataFrame:
-        """Process batch of texts with zero-shot classification."""
-        texts = df['text'].tolist()
-        all_results = []
-        labels_str = ", ".join(labels)
-        
-        progress_bar = st.progress(0)
-        status_text = st.empty()
-        
-        # Process in batches
-        for i in range(0, len(texts), self.batch_size):
-            batch_texts = texts[i:i + self.batch_size]
-            
-            # Update progress
-            progress = (i + len(batch_texts)) / len(texts)
-            progress_bar.progress(progress)
-            #status_text.text(f"Processing batch {i//self.batch_size + 1}...")
-            
-            # Process each text in batch
-            for j, text in enumerate(batch_texts):
-                try:
-                    result = self.classifier.invoke({
-                        "labels": labels_str,
-                        "text": text,
-                        "context": context,
-                        "format_instructions": self.output_parser.get_format_instructions()
-                    })
-                    
-                    # Parse result
-                    classification = result['text']['classification']
-                    probabilities = result['text']['probabilities']
-                    probabilities = self.normalize_probabilities(probabilities)
-                    
-                except Exception as e:
-                    st.error(f"Error processing text: {str(e)}")
-                    classification = "error"
-                    probabilities = {label: 1.0/len(labels) for label in labels}
-                
-                # Store results
-                result_dict = {
-                    'filename': df.iloc[i + j]['filename'],
-                    'text': text,
-                    'prediction': classification
-                }
-                
-                # Add probability for each label
-                for label, score in probabilities.items():
-                    result_dict[f'{label}_probability'] = score
-                    
-                all_results.append(result_dict)
-        
-        progress_bar.empty()
-        status_text.empty()
-        
-        return pd.DataFrame(all_results)
+        failed = results_df[results_df['prediction'] == ERROR_PREDICTION]
+        if not failed.empty:
+            st.error(
+                f"{len(failed)} of {len(results_df)} texts could not be classified. "
+                f"First error: {failed['error'].iloc[0]}"
+            )
+        truncated = int(results_df['truncated'].sum())
+        if truncated:
+            st.warning(f"{truncated} long text(s) were shortened before being sent to the model.")
+
+        render_batch_results(
+            results_df,
+            file_name='classification_results.csv',
+            download_label='Download CSV',
+            key="llm_results_view"
+        )
+
+        with st.expander("Model reasoning per file"):
+            st.dataframe(results_df[['filename', 'prediction', 'reasoning']], hide_index=True, width="stretch")
+
     def run(self):
         """Run the LLM zero-shot classification interface."""
-        st.markdown(f'<h1 class="main-header"> LLM Text Classification - Batch Prediction</h1>', unsafe_allow_html=True)
+        st.markdown('<h1 class="main-header"> LLM Text Classification - Batch Prediction</h1>', unsafe_allow_html=True)
         st.markdown('---')
 
         # Model Selection
         st.markdown('### Select Language Model:')
+        self.load_available_models()
 
         col1, _ = st.columns([2,8])
         with col1:
             selected_model = st.selectbox(
-                '', 
+                'Language model',
                 self.available_models,
                 label_visibility='collapsed',
+                key="llm_model"
             )
-        
+
         # File Upload
         st.markdown('### Upload Files:')
         files = st.file_uploader(
-            'Upload text files for classification:', 
-            accept_multiple_files=True, 
+            'Upload text files for classification:',
+            accept_multiple_files=True,
             type=['txt'],
-            help=f'Select multiple .txt files (max {self.max_inputs})'
+            help=f'Select multiple .txt files (max {self.max_inputs})',
+            key="llm_files"
         )
 
         # Labels Configuration
         st.markdown('### Configure Classification:')
-        
+
         col1, col2 = st.columns(2)
-        
+
         with col1:
             num_labels = st.number_input(
                 'Number of labels',
                 min_value=2,
                 max_value=5,
                 value=2,
-                help='Select number of classification labels'
+                help='Select number of classification labels',
+                key="llm_num_labels"
             )
-            
+
             # Dynamic label inputs
-            labels = []
-            for i in range(num_labels):
-                label = st.text_input(
-                    f'Label {i+1}',
-                    key=f'label_{i}',
-                    placeholder=f'Enter label {i+1}'
-                )
-                labels.append(label)
+            labels = label_inputs(num_labels, "llm")
 
         with col2:
             context = st.text_area(
                 'Classification Context',
                 placeholder='Describe the classification context (e.g., Spam detection for email filtering system)',
-                help='Provide context to guide the classification')
-            
+                help='Provide context to guide the classification',
+                key="llm_context")
+
         # Validate inputs
+        label_problems = validate_labels(labels)
+        if all(labels):
+            for problem in label_problems:
+                st.warning(problem)
+
         inputs_valid = (
-            files and len(files) > 0 and
-            all(labels) and len(set(labels)) == num_labels and
-            context
+            bool(selected_model) and
+            bool(files) and
+            not label_problems and
+            bool(context and context.strip())
         )
 
         # Run Classification
-        if st.button('Run Classification', disabled=not inputs_valid):
-            if self.setup_classifier(selected_model):
-                with st.spinner('Classifying Uploaded Files...'):
-                    # Load and process files
-                    df = self.load_files(files)
-                    results_df = self.process_batch(df, labels, context)
-                    
-                    # Display results
-                    st.markdown('### Classification Results')
-                    st.plotly_chart(
-                        plot_predictions_by_file(results_df),
-                        use_container_width=True
-                    )
-                    
-                    # Summary statistics
-                    col1, col2 = st.columns(2)
-                    
-                    with col1:
-                        st.markdown('#### Prediction Distribution')
-                        st.dataframe(
-                            results_df['prediction'].value_counts().reset_index(),
-                            hide_index=True
-                        )
-                    
-                    with col2:
-                        st.markdown('#### Average Probabilities')
-                        prob_cols = [col for col in results_df.columns if col.endswith('_probability')]
-                        avg_probs = results_df[prob_cols].mean().reset_index()
-                        avg_probs.columns = ['Label', 'Average Probability']
-                        st.dataframe(avg_probs, hide_index=True)
-                    
-                    # Download results
-                    st.markdown('### Download Results')
-                    csv = results_df.to_csv(index=False)
-                    st.download_button(
-                        'Download CSV',
-                        csv,
-                        'classification_results.csv',
-                        'text/csv'
-                    )
-        
+        if st.button('Run Classification', disabled=not inputs_valid, key="llm_run"):
+            self.classify(files, selected_model, labels, context)
         elif not inputs_valid:
             st.info('Please upload files and configure classification settings to proceed.')
-        
+
+        # Results stay on screen across reruns until the next classification
+        results_df = st.session_state.get(RESULTS_KEY)
+        if results_df is not None:
+            self.show_results(results_df)
+
         # Hardware Requirements Section
         st.markdown("---")
-        # Classification Tips 
+        # Classification Tips
         col1, col2 = st.columns(2)
         with col1:
             st.markdown(
@@ -281,7 +181,7 @@ class LLMZeroShotClassifier:
                     </ul>
                 </div>
             </div>
-            """, 
+            """,
             unsafe_allow_html=True
             )
 
@@ -299,10 +199,10 @@ class LLMZeroShotClassifier:
                     </ul>
                 </div>
             </div>
-            """, 
+            """,
             unsafe_allow_html=True
             )
-            
+
 def run():
     classifier = LLMZeroShotClassifier()
     classifier.run()

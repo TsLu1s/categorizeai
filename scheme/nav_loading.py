@@ -1,6 +1,9 @@
-import streamlit as st
-import home
 import importlib
+from typing import Callable, Optional
+
+import streamlit as st
+
+import home
 
 def get_pages():
     # Keep the original PAGES structure with st_pages prefix
@@ -8,9 +11,9 @@ def get_pages():
     return {
         "Home": {
             "icon": "house",
-            "func": "home.run" 
+            "func": "home.run"
         },
-        "Supervised Classification": [ 
+        "Supervised Classification": [
             {
                 "name": "Experiments Analysis",
                 "icon": "diagram-3",
@@ -32,14 +35,14 @@ def get_pages():
                 "func": "st_pages.supervised_classification.batch_prediction.run"
             }
         ],
-        "Zero-Shot Classification": [ 
+        "Zero-Shot Classification": [
             {
                 "name": "Batch Prediction",
                 "icon": "collection",
                 "func": "st_pages.zero_shot.zero_shot_prediction.run"
             },
         ],
-        "LLM Text Classification": [  
+        "LLM Text Classification": [
             {
                 "name": "LLM's Management",
                 "icon": "cloud-arrow-up",
@@ -53,13 +56,13 @@ def get_pages():
         ]
     }
 
-def load_module_function(func_path: str) -> callable:
+def load_module_function(func_path: str) -> Callable:
     """
     Dynamically imports and returns a function from a module path string.
-    
+
     Args:
         func_path: String path to function (e.g. 'module.submodule.function')
-    
+
     Returns:
         callable: The imported function
     """
@@ -76,14 +79,14 @@ def load_module_function(func_path: str) -> callable:
         st.error(f"Error details: {str(e)}")
         return home.run
 
-def get_page_function(selected_category: str, selected_option: str = None) -> callable:
+def get_page_function(selected_category: str, selected_option: Optional[str] = None) -> Callable:
     """
     Returns the appropriate page function based on category and option selection.
-    
+
     Args:
         selected_category: The main category selected
         selected_option: Optional sub-option selection
-    
+
     Returns:
         callable: Function to render the selected page
     """
@@ -100,9 +103,9 @@ def get_page_function(selected_category: str, selected_option: str = None) -> ca
         else:
             # Handle pages without sub-options
             func_path = PAGES[selected_category]["func"]
-            
+
         return load_module_function(func_path)
-        
+
     except (KeyError, StopIteration) as e:
         st.error(f"Invalid page selection: {selected_category}/{selected_option}")
         st.error(f"Error details: {str(e)}")
