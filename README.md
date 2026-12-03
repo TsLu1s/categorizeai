@@ -20,7 +20,8 @@ A versatile NLP text classification application that seamlessly integrates super
 * [Hugging Face](https://huggingface.co/)
 * [Ollama](https://ollama.com/)
 * [Streamlit](https://streamlit.io/)
-* [scikit-learn](https://scikit-learn.org/) and [CatBoost](https://catboost.ai/)
+* [scikit-learn](https://scikit-learn.org/)
+* [CatBoost](https://catboost.ai/)
 
 ## 📋 Prerequisites
 
