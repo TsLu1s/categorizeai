@@ -106,7 +106,7 @@ class OllamaClient:
             )
         except (requests.ConnectionError, requests.ConnectTimeout) as error:
             raise OllamaUnavailableError(
-                f"Could not reach Ollama at {self.base_url}. Make sure Ollama is installed and running."
+                "Could not reach Ollama. Make sure Ollama is installed and running."
             ) from error
         except requests.Timeout as error:
             raise OllamaError(f"Ollama did not answer within {read_timeout or self.read_timeout:.0f} seconds.") from error

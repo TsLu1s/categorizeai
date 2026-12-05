@@ -98,7 +98,7 @@ def messages(at: AppTest) -> Dict[str, List[str]]:
 
 
 def ollama_setup_card(at: AppTest) -> str:
-    """Text of the "Ollama connection required" card, or "" when the page does not show it."""
+    """Text of the "Ollama is not connected" notice, or "" when the page does not show it."""
     return "\n".join(block.value for block in at.markdown if "ollama-setup" in block.value)
 
 

@@ -128,8 +128,9 @@ def test_chat_falls_back_to_json_mode_on_servers_without_schema_support(ollama_s
 def test_unreachable_server_is_reported_quickly_and_clearly():
     client = oc.OllamaClient("127.0.0.1:9")
     assert client.version() is None and not client.is_available()
-    with pytest.raises(oc.OllamaUnavailableError, match="Could not reach Ollama"):
+    with pytest.raises(oc.OllamaUnavailableError, match="Could not reach Ollama") as raised:
         client.list_chat_models()
+    assert "127.0.0.1" not in str(raised.value)  # the message is shown to users, who have no use for the address
     with pytest.raises(oc.OllamaUnavailableError):
         client.chat("m", [])
 

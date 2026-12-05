@@ -510,38 +510,65 @@ st.markdown styling for headers h3 {
 }
 
 /* ########################################################## */
-/* Ollama setup card: shown on the LLM pages while the app cannot connect to Ollama */
+/* Ollama notice: shown on the LLM pages while the app cannot connect to Ollama */
 
 .st-key-ollama_setup_card {
     background-color: var(--background-color);
     border: 1px solid var(--accent-color);
-    border-left: 6px solid var(--secondary-color);
+    border-left: 4px solid var(--secondary-color);
     border-radius: 0.5rem;
-    padding: 1.25rem 1.5rem;
-    max-width: 640px;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+    padding: 1rem 1.25rem;
+    max-width: 980px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+/* The message takes the room the buttons leave; on a narrow screen the buttons wrap below it */
+.st-key-ollama_setup_card > .stElementContainer:first-child {
+    flex: 1 1 22rem;
+    min-width: 0;
+}
+
+/* The bottom padding makes up for the 1rem Streamlit pulls the end of a markdown block up by */
+.ollama-setup-message {
+    align-items: flex-start;
+    display: flex;
+    gap: 0.9rem;
+    padding-bottom: 1rem;
+}
+
+.ollama-setup-icon {
+    align-items: center;
+    background-color: var(--accent-color);
+    border-radius: 50%;
+    color: var(--primary-color);
+    display: flex;
+    flex-shrink: 0;
+    height: 2.25rem;
+    justify-content: center;
+    width: 2.25rem;
+}
+
+.ollama-setup-icon svg {
+    height: 1.2rem;
+    width: 1.2rem;
 }
 
 .ollama-setup-title {
     color: var(--primary-color);
-    font-size: 1.3rem;
+    font-size: 1.05rem;
     font-weight: 700;
-    margin-bottom: 0.4rem;
+    margin-bottom: 0.15rem;
 }
 
 .ollama-setup-text {
     color: var(--text-color);
-    margin-bottom: 1rem;
-}
-
-.ollama-setup-steps {
-    padding-bottom: 0.75rem;
+    font-size: 0.95rem;
 }
 
 .ollama-setup-footnote {
     color: #6B7280;
     font-size: 0.85rem;
-    padding: 0.25rem 0 0.75rem;
+    margin-top: 0.3rem;
 }
 
 /* "Download Ollama" is the main action, "Check again" the secondary one */

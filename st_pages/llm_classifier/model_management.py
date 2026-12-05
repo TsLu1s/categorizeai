@@ -88,7 +88,7 @@ def display_models():
         available_models = client.list_chat_models()
     except OllamaUnavailableError:
         available_models = None
-        show_ollama_setup_card(client)
+        show_ollama_setup_card()
     except OllamaError as e:
         available_models = None
         st.error(f"Error fetching models from Ollama: {str(e)}")

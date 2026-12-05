@@ -25,7 +25,7 @@ class LLMZeroShotClassifier:
             self.available_models = self.client.list_chat_models()
         except OllamaUnavailableError:
             self.available_models = []
-            show_ollama_setup_card(self.client)
+            show_ollama_setup_card()
             return
         except OllamaError as e:
             self.available_models = []

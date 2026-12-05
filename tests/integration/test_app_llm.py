@@ -29,25 +29,24 @@ def test_without_ollama_the_page_explains_and_stays_disabled():
     at = open_page(CLASSIFIER)
     found = messages(at)
     assert found["exception"] == [] and found["error"] == []
-    assert "Ollama connection required" in ollama_setup_card(at)
+    assert "Ollama is not connected" in ollama_setup_card(at)
     configure(at)
     assert button(at, "Run Classification").disabled
 
 
-# ----------------------------------------------------------------------------- setup card
+# ----------------------------------------------------------------------------- connection notice
 @pytest.mark.parametrize("page", [CLASSIFIER, MANAGEMENT])
-def test_without_ollama_a_setup_card_replaces_the_connection_warning(page):
-    """The card says what to do in plain words; the address is a footnote, not the message."""
+def test_without_ollama_a_notice_replaces_the_connection_warning(page):
+    """The notice says what to do in plain words and never shows the address the app looked for Ollama at."""
     at = open_page(page)
     found = messages(at)
     assert found["exception"] == [] and found["error"] == [] and found["warning"] == []
 
     card = ollama_setup_card(at)
-    for expected in ("Ollama connection required", "CategorizeAI could not connect to it",
-                     "Install Ollama", "Open the Ollama app", "Check again",
-                     "Looking for Ollama at <code>127.0.0.1:9</code>", "Using the online demo?"):
+    for expected in ("Ollama is not connected", "LLM features run on Ollama", "Install or open Ollama",
+                     "Check again", "Using the online demo?"):
         assert expected in card
-    assert "http://" not in card and "not reachable" not in card
+    assert "http://" not in card and "127.0.0.1" not in card and "not reachable" not in card
     assert [(link.label, link.url) for link in at.get("link_button")] == [("Download Ollama", "https://ollama.com/download")]
     assert has_button(at, "Check again")
 
@@ -61,10 +60,10 @@ def test_setup_card_is_not_shown_while_ollama_answers(ollama_stub):
 
 def test_check_again_says_when_there_is_still_no_connection():
     at = open_page(CLASSIFIER)
+    assert "Still no connection" not in ollama_setup_card(at)
     button(at, "Check again").click().run()
     card = ollama_setup_card(at)
-    assert "Still no connection to Ollama at <code>127.0.0.1:9</code>" in card
-    assert "Looking for Ollama" not in card
+    assert "Still no connection to Ollama." in card and "127.0.0.1" not in card
 
 
 def test_check_again_picks_up_ollama_once_it_is_running(monkeypatch):
@@ -82,13 +81,6 @@ def test_check_again_picks_up_ollama_once_it_is_running(monkeypatch):
     assert_no_failures(at)
     assert ollama_setup_card(at) == ""
     assert widget(at.selectbox, "llm_model").options == ["llama3.2:latest"]
-
-
-def test_setup_card_escapes_the_configured_address(monkeypatch):
-    """The address comes from an environment variable and is written into the page as HTML."""
-    monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:9/<b>")
-    card = ollama_setup_card(open_page(MANAGEMENT))
-    assert "127.0.0.1:9/&lt;b&gt;" in card and "<b>" not in card
 
 
 def test_no_installed_model_points_to_the_management_page(ollama_stub):
@@ -171,8 +163,10 @@ def test_server_going_away_mid_batch_stops_the_batch(ollama_stub):
 
     results = at.session_state["llm_results"]
     assert results["prediction"].tolist() == ["spam", "error", "error", "error"]
-    assert all("Could not reach Ollama" in error for error in results["error"].iloc[1:])
-    assert messages(at)["exception"] == []
+    assert all("Could not reach Ollama" in error and "http://" not in error for error in results["error"].iloc[1:])
+    found = messages(at)
+    assert found["exception"] == []
+    assert any("3 of 4 texts could not be classified" in text and "http://" not in text for text in found["error"])
 
 
 def test_a_run_without_usable_files_clears_the_previous_results(ollama_stub):
@@ -192,7 +186,7 @@ def test_management_page_without_ollama():
     at = open_page(MANAGEMENT)
     found = messages(at)
     assert found["exception"] == [] and found["error"] == []
-    assert "Ollama connection required" in ollama_setup_card(at)
+    assert "Ollama is not connected" in ollama_setup_card(at)
 
 
 def test_management_page_lists_installed_models_with_details(ollama_stub):
