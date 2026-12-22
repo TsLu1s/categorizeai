@@ -11,6 +11,10 @@ A versatile NLP text classification application that seamlessly integrates super
 - **Experiment Management**: Save, load, and track different classification experiments with customizable settings for reproducible results.
 - **Responsive Design**: Modern, responsive UI with animated components and intuitive navigation.
 
+## 📽️ CategorizeAI APP Video
+
+[▶️ Watch the 2-minute demo](https://cdn.jsdelivr.net/gh/TsLu1s/categorizeai@main/docs/CategorizeAI_Demo.mp4)
+
 ## Streamlit Demo APP
 
 [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://categorizeai.streamlit.app/)

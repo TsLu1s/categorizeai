@@ -5,7 +5,8 @@ import scheme.nav_loading as nav
 from scheme.paths import STYLES_PATH
 
 # Set page config
-st.set_page_config(page_title="CategorizeAI", layout="wide")
+# 450 px sidebar: every menu label and the subtitle fit on one line (the 300 px default wraps them)
+st.set_page_config(page_title="CategorizeAI", layout="wide", initial_sidebar_state=450)
 
 # Load custom CSS from file
 def load_css(file_name):
