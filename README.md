@@ -13,7 +13,7 @@ A versatile NLP text classification application that seamlessly integrates super
 
 ## 📽️ CategorizeAI APP Video
 
-https://github.com/TsLu1s/categorizeai/blob/main/docs/CategorizeAI_Demo.mp4
+https://github.com/user-attachments/assets/6d26a66c-9ed5-42e8-9d41-efa0c090b2c2
 
 ## Streamlit Demo APP
 
